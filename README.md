@@ -476,6 +476,6 @@ The WineASIO settings UI code is licensed under GPL v2+, see COPYING.GUI for mor
 
 WineASIO does **not** require the Steinberg ASIO SDK to build. All ASIO interface definitions (structures, constants, enums) are implemented independently in this project. This is legally permissible as APIs and interfaces are not copyrightable.
 
-Older documentation (e.g., wiki pages from 2011) may mention downloading `asio.h` from Steinberg - this is no longer necessary. Additionally, Steinberg has since released the ASIO SDK under GPLv3 (the "Open Source" variant), making it compatible with open source projects.
+Older documentation (e.g., wiki pages from 2011) may mention downloading `asio.h` from Steinberg - this is no longer necessary. Since version 2.3.4 (October 2025) the ASIO SDK is dual-licensed: under Steinberg's proprietary license or under GPLv3. WineASIO contains no code from the SDK, so neither license applies to it.
 
-ASIO is a trademark of Steinberg Media Technologies GmbH.
+ASIO is a registered trademark of Steinberg Media Technologies GmbH.
