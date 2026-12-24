@@ -78,6 +78,7 @@ driver and changes that server's buffer size while the stream runs:
 ```sh
 tests/bufsize/run.sh                        # 64-bit host
 ARCH=32 tests/bufsize/run.sh                # 32-bit host
+SERVER=pipewire tests/bufsize/run.sh        # against a PipeWire instance of its own
 ```
 
 Expected: `foreign_events=0` and `discontinuities=0` in every run, and `result=-997` for the

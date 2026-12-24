@@ -54,7 +54,7 @@ A stream moves through the states Loaded, Initialized, Prepared and Running:
 
 | Call | Effect |
 |------|--------|
-| `asio_init` | opens the JACK client (with `JackNoStartServer` unless Autostart server is on), registers the ports `in_1`… and `out_1`…, installs the JACK callbacks, activates the client and, with Connect to hardware, connects to the physical ports |
+| `asio_init` | opens the JACK client (with `JackNoStartServer` unless Autostart server is on), registers the ports `in_1`… and `out_1`…, installs the JACK callbacks, activates the client, waits for the first process cycle (at most 500 ms) so that the buffer size is the period the client runs at and, with Connect to hardware, connects to the physical ports |
 | `asio_create_buffers` | checks the size (with Fixed buffersize on only JACK's size, otherwise a power of two from 16 to 8192, which JACK is then set to), takes over the buffer pointers of the PE side and their size, marks the channels active |
 | `asio_start` | resets positions and cycle counters, state Running |
 | `asio_stop`, `asio_dispose_buffers`, `asio_exit` | the way back |
@@ -160,11 +160,16 @@ new input is copied, because that half is about to be refilled. `GetLatencies()`
 latency range of the first input and output port (or one and two buffer sizes if JACK reports
 none) and adds `Output buffering` times the buffer size to the output.
 
-A cycle whose period is not the size of the host's halves is not one of these. The server's
-buffer size may have changed, or PipeWire runs the client at another quantum than
-`jack_get_buffer_size()` named in `Init()`. `jack_process_callback()` then copies nothing in
-either direction, writes silence to JACK, does not signal a cycle, stores the period as
-JACK's buffer size (what `GetBufferSize()` reports with Fixed buffersize on) and calls `request_period_reset()`, which raises one reset
+`jack_process_callback()` stores its period as JACK's buffer size in every cycle, also while
+the host is stopped; that is what `GetBufferSize()` reports with Fixed buffersize on.
+What `jack_get_buffer_size()` returned in `Init()` stands only until the first cycle:
+PipeWire's libjack returns its default quantum or the client's latency there until the client
+runs.
+
+A cycle whose period is not the size of the host's halves is not one of the cycles above: the
+server's buffer size or PipeWire's quantum has changed. `jack_process_callback()` then copies
+nothing in either direction, writes silence to JACK, does not signal a cycle and calls
+`request_period_reset()`, which raises one reset
 request per period size and wakes the callback thread. The host is expected to stop, dispose
 its buffers and create them again with the new size. When the periods match again, the cycles
 continue; with `Output buffering` 1 or 2 the halves filled before the gap are not sent.

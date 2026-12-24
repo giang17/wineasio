@@ -21,6 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of 64. Such a cycle is now output as silence, nothing is copied, `bufferSwitch()` is not
   called and the host gets one `kAsioResetRequest` per period size; `GetBufferSize()` reports
   the period JACK delivers from then on.
+- **`GetBufferSize()` could name a size the client did not run at with PipeWire.** PipeWire's
+  libjack returns its default quantum, or the latency the client asked for, in
+  `jack_get_buffer_size()` until the client runs. `Init()` read the size before activating the
+  client, and a host that asked before JACK's buffer size callback had corrected it created
+  buffers of the wrong size (wineasio/wineasio issue 139). Measured with PipeWire 1.0.5, a
+  default quantum of 256 and `PIPEWIRE_QUANTUM=128/48000` for the host: 256 reported in 5 of 6
+  runs, with 750 or 751 discontinuities in 2 s at the period of 128. The buffer size is now the
+  period of the process callback, and `Init()` waits for the first cycle, at most 500 ms: 128
+  reported in 6 of 6 runs.
 - **`CreateBuffers()` accepted any buffer size.** As upstream, it now returns `ASE_InvalidMode`
   for a size other than JACK's while Fixed buffersize is on, and without it for a size that is
   not a power of two from 16 to 8192; `ASE_HWMalfunction` if JACK refuses the new size.
@@ -34,7 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the dummy driver, changes the server's buffer size while the stream runs and reports writes of
   the driver outside its input halves, discontinuities of the output and the reset requests, for
   a host that ignores the request, one that recreates its buffers, and one that asks for a size
-  JACK does not run at.
+  JACK does not run at. `SERVER=pipewire` runs it against a PipeWire instance of its own and adds
+  a run with a quantum forced by the host.
 
 ## [1.6.4] - 2026-12-24
 
