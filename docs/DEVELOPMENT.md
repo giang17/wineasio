@@ -1,390 +1,149 @@
-# WineASIO Development Guide
+# Development
 
-## Overview
+Building, testing and debugging the driver. How it works is described in
+[ARCHITECTURE.md](ARCHITECTURE.md); the packages to install and the installation itself are in
+the [README](../README.md).
 
-This document provides technical information for developers working on WineASIO, particularly regarding the Wine 11 port and 32-bit support.
+## Building
 
-**Last Updated:** 2026-01-21 (v1.4.2)
-
----
-
-## Building WineASIO
-
-### Prerequisites
-
-**For Wine 11+ (PE/Unix split architecture):**
-- GCC (for Unix shared library)
-- MinGW-w64 (for PE DLL): `i686-w64-mingw32-gcc` and `x86_64-w64-mingw32-gcc`
-- Wine development headers: `wine-devel` or from Wine source
-- JACK development libraries: `libjack-jackd2-dev` or `libjack-dev`
-- winebuild (from Wine)
-
-**System packages (Ubuntu/Debian):**
-```bash
-sudo apt install gcc-mingw-w64 wine-stable wine-devel libjack-jackd2-dev
+```sh
+make -f Makefile.wine11 all      # or "64" / "32"
+make -f Makefile.wine11 debug    # prints the paths and checks the tools and Wine headers
+make -f Makefile.wine11 clean
 ```
 
-### Build Commands
+`build_wine11/` then holds
 
-**Wine 11+ (current):**
-```bash
-# Build 32-bit
-make -f Makefile.wine11 32
+| File | Built with | Checked with |
+|------|-----------|--------------|
+| `wineasio64.dll` | `x86_64-w64-mingw32-gcc -m64` | `file`: PE32+ |
+| `wineasio64.so` | `gcc -m64` | `file`: ELF 64-bit |
+| `wineasio.dll` | `i686-w64-mingw32-gcc -m32`, `wineasio.def`, `-static-libgcc` | `file`: PE32 |
+| `wineasio.so` | `gcc -m64` | `file`: ELF 64-bit |
 
-# Build 64-bit
-make -f Makefile.wine11 64
+Both `.so` files are 64-bit, see "The two WoW64 modes" in the architecture document. The Unix
+side is compiled against the Wine headers below `WINE_PREFIX` (default `/opt/wine-stable`); for
+another Wine, pass `WINE_PREFIX=/path/to/wine` and have its `bin/` first in `PATH`, since
+`winebuild` is taken from there.
 
-# Build both
-make -f Makefile.wine11 all
+Three properties of the result are worth checking after a change to the build:
 
-# Install (requires sudo)
-sudo make -f Makefile.wine11 install
+```sh
+# both PE files carry the builtin marker (the Makefile ignores a failing winebuild)
+strings build_wine11/wineasio64.dll | grep -c 'Wine builtin DLL'      # 1
+strings build_wine11/wineasio.dll   | grep -c 'Wine builtin DLL'      # 1
+
+# the 32-bit DLL imports no GCC runtime DLL and exports undecorated names
+i686-w64-mingw32-objdump -p build_wine11/wineasio.dll | grep 'DLL Name'      # ADVAPI32, KERNEL32, msvcrt
+i686-w64-mingw32-objdump -p build_wine11/wineasio.dll | grep DllRegisterServer
+
+# the Unix library exports both call tables
+nm -D build_wine11/wineasio.so | grep __wine_unix_call
 ```
 
-**Legacy (Wine 6-10):**
-```bash
-make 32
-make 64
-sudo make install
-```
-
-### Build Output
-
-Wine 11 builds create:
-- `build_wine11/wineasio.dll` (32-bit PE)
-- `build_wine11/wineasio.so` (64-bit Unix for 32-bit PE!)
-- `build_wine11/wineasio64.dll` (64-bit PE)
-- `build_wine11/wineasio64.so` (64-bit Unix)
-
-Files are marked as Wine builtins with `winebuild --builtin`.
-
----
-
-## Wine 11 WoW64 Architecture
-
-### Critical Discovery (v1.4.2)
-
-**In Wine 11 WoW64, 32-bit PE DLLs use 64-bit Unix libraries!**
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│ 32-bit PE DLL (wineasio.dll)                                │
-│   - Runs in emulated 32-bit address space                   │
-│   - Addresses: 0x00000000 - 0x7FFFFFFF                      │
-└─────────────────────┬───────────────────────────────────────┘
-                      │ __wine_unix_call() with WoW64 thunking
-                      ▼
-┌─────────────────────────────────────────────────────────────┐
-│ 64-bit Unix .so (wineasio.so in x86_64-unix/)               │
-│   - Runs in native 64-bit address space                     │
-│   - MUST be built with -m64, NOT -m32!                      │
-│   - Installed to x86_64-unix/, NOT i386-unix/               │
-└─────────────────────────────────────────────────────────────┘
-```
-
-### Build Flags Summary
-
-| Component | Build Flag | Install Location |
-|-----------|-----------|------------------|
-| `wineasio.dll` (32-bit PE) | `-m32` | `i386-windows/` |
-| `wineasio.so` (for 32-bit PE) | **`-m64`** | **`x86_64-unix/`** |
-| `wineasio64.dll` (64-bit PE) | `-m64` | `x86_64-windows/` |
-| `wineasio64.so` (for 64-bit PE) | `-m64` | `x86_64-unix/` |
-
-**Note:** There is NO `i386-unix/` directory in Wine 11 WoW64 builds!
-
-### Address Space Implications
-
-PE (32-bit) and Unix (64-bit) have DIFFERENT address spaces:
-- A 32-bit pointer (0x00F85760) is INVALID in 64-bit Unix space
-- A 64-bit pointer (0x7fd15ad29cc0) does NOT fit in 32-bit
-- **Audio buffers MUST be allocated on PE side** to be accessible by Windows apps
-
-For detailed architecture information, see `docs/WINE11_WOW64_ARCHITECTURE.md`.
-
-### PE/Unix Split
-
-Wine 11 introduced a new architecture separating Windows (PE) and Unix code:
-
-**PE Side (Windows):**
-- `asio_pe.c` - COM interface, vtable, Windows API
-- Compiled with MinGW to native Windows DLL
-- Handles ASIO host communication
-- Allocates audio buffers (important for WoW64!)
-- Calls Unix side via `__wine_unix_call`
-
-**Unix Side (Linux):**
-- `asio_unix.c` - JACK integration, audio processing
-- Compiled with GCC to ELF shared library (always 64-bit in WoW64!)
-- Loaded by Wine's Unix loader
-- Receives calls from PE side via dispatch table
-- Uses PE-allocated buffers for audio
-
-**Interface:**
-- `unixlib.h` - Defines function enum and parameter structs
-- Functions enumerated: `asio_init`, `asio_start`, `asio_get_channels`, etc.
-- Parameters passed as structs between PE and Unix
-
----
-
-## 32-bit Support Status
-
-### Current Status: fully working (v1.4.2)
-
-As of 2026-01-21, WineASIO 32-bit support for Wine 11 is **complete and functional**.
-
-### Tested Applications
-
-| Application | Architecture | Status |
-|-------------|--------------|--------|
-| REAPER 32-bit | 32-bit PE | Working |
-| REAPER 64-bit | 64-bit PE | Working |
-| Garritan CFX Lite | 32-bit PE | Working |
-| FL Studio 2025 | 64-bit PE | Working |
-| test_asio_interactive.exe | 32-bit PE | Working |
-
----
+The legacy build (`make 32`, `make 64`) is upstream's and produces `build32/wineasio32.dll.so`
+and `build64/wineasio64.dll.so`. The fork is developed and tested with the `Makefile.wine11`
+build.
 
 ## Testing
 
-### Test Programs
+### Loopback test
 
-Test programs are located in the `tests/` directory:
+[`tests/loopback`](../tests/loopback/README.md) is the test to run after a change to the audio
+path. It needs no audio hardware: a test host sends impulses through WineASIO and a
+JACK-internal loop and counts the samples until they return, a native JACK client does the same
+as the control case. With jackd, a separate dummy server keeps it away from a server that is in
+use:
 
-- `test_asio_minimal.c` - Basic ASIO functionality test
-- `test_asio_interactive.c` - Keeps JACK connection open for inspection
-- `test_asio_start.c` - Full ASIO pipeline test
-- `test_asio_thiscall.c` - Thiscall convention verification
-- `test_asio_extended.c` - Extended API testing
-
-### Building Test Programs
-
-```bash
-# Build 32-bit test
-i686-w64-mingw32-gcc -o tests/test_asio_interactive.exe tests/test_asio_interactive.c -lole32 -luuid
-
-# Run test
-WINEDEBUG=-all wine tests/test_asio_interactive.exe
+```sh
+jackd -n lbtest -d dummy -r 48000 -p 256 &
+JACK_DEFAULT_SERVER=lbtest tests/loopback/run.sh              # 64-bit host
+JACK_DEFAULT_SERVER=lbtest ARCH=32 tests/loopback/run.sh      # 32-bit host
+JACK_DEFAULT_SERVER=lbtest WINEASIO_OUTPUT_BUFFERING=1 tests/loopback/run.sh
 ```
 
-### Testing with DAWs
+Expected: `lost=0`, `stray=0`, `gaps=0`, and "added by WineASIO" equal to the Output buffering
+setting in periods. `WINE` and `WINEPREFIX` select the Wine installation and the prefix; the
+driver has to be registered in that prefix for the architecture under test.
 
-**64-bit:**
-```bash
-wine "$HOME/.wine/drive_c/Program Files/REAPER (x64)/reaper.exe"
+On a Wine installation that has `i386-unix/`, a 32-bit host needs `WINEARCH=wow64`, for the
+registration as well as for the run.
+
+### Test programs
+
+The programs in `tests/` are small 32-bit ASIO hosts from the work on 32-bit support. They
+call the driver through COM and print what it answers:
+
+| Program | What it does |
+|---------|--------------|
+| `test_asio_minimal.c` | loads the driver and calls `Init()` |
+| `test_asio_thiscall.c` | calls the methods with the thiscall convention, as ASIO hosts do |
+| `test_asio_start.c` | goes as far as `Start()` |
+| `test_asio_extended.c` | `CreateBuffers()`, `Start()`, `Stop()` and the callbacks |
+| `test_asio_interactive.c` | keeps the JACK client open until Enter is pressed, for a look at the ports |
+
+```sh
+i686-w64-mingw32-gcc -o test_asio_minimal.exe tests/test_asio_minimal.c -lole32 -luuid
+wine test_asio_minimal.exe
 ```
 
-**32-bit:**
-```bash
-wine "$HOME/.wine/drive_c/Program Files (x86)/REAPER/reaper.exe"
+### Hosts
+
+A change to the driver should be tried with at least one 64-bit and one 32-bit host, and the
+settings panel opened from a host once (`ControlPanel()` starts it from the Unix side).
+
+## Debugging
+
+### Output of the driver
+
+Neither half uses Wine's debug channels; `WINEDEBUG=+asio` has no effect on this build (the
+legacy `asio.c` has the channel `asio`). The driver writes to stderr:
+
+- always: `wineasio:err:` lines and, from `Init()`, `[WineASIO] Initialized: …`;
+- with `-DWINEASIO_DEBUG`: `wineasio:trace:` and `wineasio:warn:` lines of both halves;
+- with `-DWINEASIO_DBG_STDERR`: `[WineASIO-DBG]` lines for the start of the PE side
+  (`DllMain()`, `init_wine_unix_call()`).
+
+Add the define to the `PE_CFLAGS` and `UNIX_CFLAGS` lines of `Makefile.wine11`. Passing
+`UNIX_CFLAGS+=…` on the make command line replaces the Makefile's flags instead of extending
+them. Tracing costs time in the audio path; a build with it is for finding a problem, not for
+measuring.
+
+### Loading and registration
+
+```sh
+WINEDEBUG=+loaddll wine regsvr32 wineasio64.dll 2>&1 | grep -i wineasio
+WINEDEBUG=+loaddll wine "$WINEPREFIX/drive_c/windows/syswow64/regsvr32.exe" wineasio.dll 2>&1 | grep -i wineasio
+
+wine reg query 'HKLM\Software\ASIO\WineASIO'
+wine reg query 'HKLM\Software\WOW6432Node\ASIO\WineASIO'
 ```
 
-### Debug Output
+| Symptom | Cause |
+|---------|-------|
+| `Failed to get unix library handle, status 0xc0000135` | Wine found no Unix library for the DLL: the `.so` is missing from `x86_64-unix/`, or a 32-bit host runs in the old WoW64 mode (remedy: `WINEARCH=wow64`) |
+| `CoCreateInstance` returns `0x80040154` | the driver is not registered for the host's architecture in this prefix |
+| `Library libgcc_s_dw2-1.dll … not found` | the 32-bit DLL was linked without `-static-libgcc` |
+| the files are in place, the Unix library is still not loaded | the builtin marker is missing, see the check above |
+| JACK client and ports exist, the host gets no cycles | compare with the loopback test, which separates the driver from the host |
 
-Enable WineASIO traces:
-```bash
-WINEDEBUG=+wineasio wine app.exe          # All traces
-WINEDEBUG=warn+wineasio wine app.exe      # Warnings only
-WINEDEBUG=-all wine app.exe               # Suppress Wine debug output
-```
+## Adding a Unix call
 
-### Verification
-
-When correctly configured, you should see Unix-side debug output:
-```
-[WineASIO-Unix] *** Library loaded (constructor called) ***
-[WineASIO-Unix] >>> asio_init() called
-```
-
-And PE buffer usage in JACK callback:
-```
-wineasio:trace: Copying input 0, pe_buffer[0]=0x1355cc0
-wineasio:trace: Copying output 0, pe_buffer[0]=0x13564c0
-```
-
-If you see `audio_buffer=(nil)` warnings, the fix is not installed correctly.
-
----
-
-## Code Structure
-
-### Key Files
-
-**Source:**
-- `asio_pe.c` - PE (Windows) side implementation
-- `asio_unix.c` - Unix (Linux) side implementation
-- `unixlib.h` - PE↔Unix interface definitions
-
-**Build:**
-- `Makefile.wine11` - Wine 11+ build system
-- `Makefile` - Legacy (Wine 6-10) build system
-- `wineasio.def` - PE DLL export definitions
-
-**Documentation:**
-- `README.md` - User documentation
-- `docs/WINE11_PORTING.md` - Technical porting details
-- `docs/WINE11_WOW64_ARCHITECTURE.md` - WoW64 architecture
-- `docs/WINE11_WOW64_32BIT_SOLUTION.md` - 32-bit fix explanation
-
-**Tests:**
-- `tests/test_asio_*.c` - Test programs
-
-### PE Side Functions
-
-Main ASIO interface functions (in `asio_pe.c`):
-- `Init()` - Initialize ASIO driver
-- `Start()` / `Stop()` - Start/stop audio processing
-- `GetChannels()` - Query input/output channel count
-- `GetBufferSize()` - Query buffer size constraints
-- `CreateBuffers()` - Allocate audio buffers (on PE side!)
-- `DisposeBuffers()` - Free audio buffers
-
-COM infrastructure:
-- `WineASIOCreateInstance()` - Factory function
-- `DllGetClassObject()` - COM entry point
-- `DllRegisterServer()` - Registry installation
-
-### Unix Side Functions
-
-JACK integration (in `asio_unix.c`):
-- `asio_init()` - Connect to JACK, create ports
-- `asio_start()` / `asio_stop()` - Activate/deactivate JACK client
-- `asio_get_channels()` - Return configured channel count
-- `asio_create_buffers()` - Register JACK ports, receive PE buffer pointers
-- `jack_process_callback()` - Audio processing callback (uses `pe_buffer[]`)
-
----
-
-## Adding New Features
-
-### Example: Adding a New ASIO Function
-
-1. **Add to PE side (`asio_pe.c`):**
-```c
-static LONG STDMETHODCALLTYPE MyNewFunction(LPWINEASIO iface, LONG param)
-{
-    IWineASIO *This = (IWineASIO *)iface;
-    struct my_new_function_params params = { .handle = This->handle, .param = param };
-    
-    UNIX_CALL(my_new_function, &params);
-    return params.result;
-}
-```
-
-2. **Add to vtable:**
-```c
-static const IWineASIOVtbl WineASIO_Vtbl = {
-    ...
-    MyNewFunction,
-    ...
-};
-```
-
-3. **Add to Unix side (`asio_unix.c`):**
-```c
-static NTSTATUS asio_my_new_function(void *args)
-{
-    struct my_new_function_params *params = args;
-    // Implementation here
-    params->result = ASE_OK;
-    return STATUS_SUCCESS;
-}
-```
-
-4. **Add to interface (`unixlib.h`):**
-```c
-enum wineasio_funcs
-{
-    ...
-    unix_my_new_function,
-    ...
-};
-
-struct my_new_function_params
-{
-    asio_handle handle;
-    LONG param;
-    LONG result;
-};
-```
-
-5. **Add to dispatch table (`asio_unix.c`):**
-```c
-const unixlib_entry_t __wine_unix_call_funcs[] =
-{
-    ...
-    asio_my_new_function,
-    ...
-};
-```
-
----
-
-## Debugging Tips
-
-### Debug Builds
-
-Enable debug symbols and tracing:
-```bash
-# Edit Makefile.wine11, change -O2 to -O0 -g
-make -f Makefile.wine11 clean
-make -f Makefile.wine11 32 64
-```
-
-### Common Issues
-
-**"Cannot find wineasio.so" or no Unix debug output:**
-- Check that `wineasio.so` is in `x86_64-unix/` (NOT `i386-unix/`)
-- Verify it's 64-bit: `file /path/to/wine/x86_64-unix/wineasio.so`
-- Ensure `winebuild --builtin` was run
-
-**"Class not registered":**
-- Run `wine regsvr32 wineasio.dll` (32-bit)
-- Check registry: `wine regedit` → HKEY_CLASSES_ROOT\CLSID\{48D0C522-...}
-
-**No audio but JACK ports visible:**
-- Check for `audio_buffer=(nil)` warnings - old code still using Unix-side buffers
-- Rebuild and reinstall with latest code
-
-### GDB Debugging
-
-Debug Unix side:
-```bash
-# Start wineserver
-wineserver -p
-
-# Run with gdb
-WINEDEBUG=+wineasio gdb --args wine app.exe
-
-# Break in WineASIO
-(gdb) break asio_init
-(gdb) run
-```
-
----
-
-## Contributing
-
-See `CONTRIBUTING.md` for:
-- Code style guidelines
-- Commit message format
-- Pull request process
-- Testing requirements
-
----
+1. `unixlib.h`: add `unix_asio_<name>` to `enum unix_funcs`, before `unix_funcs_count`, and a
+   `struct asio_<name>_params`. Use fields of fixed size only and `UINT64` for addresses, so
+   the structure is the same for a 32-bit and a 64-bit caller.
+2. `asio_unix.c`: write `static NTSTATUS asio_<name>(void *args)` and add it at the same
+   position to both `__wine_unix_call_funcs` and `__wine_unix_call_wow64_funcs`. A `C_ASSERT`
+   after each table fails the build if a table and the enum differ in length.
+3. `asio_pe.c`: fill the structure and call `UNIX_CALL(asio_<name>, &params)`.
 
 ## References
 
-- **ASIO SDK**: https://www.steinberg.net/developers/
-- **Wine Documentation**: https://wiki.winehq.org/
-- **Wine PE/Unix Split**: https://wiki.winehq.org/Dll_Separation
-- **JACK Audio**: https://jackaudio.org/
-- **Original WineASIO**: https://github.com/wineasio/wineasio
-
----
+- Wine's Unix call interface: `include/wine/unixlib.h` in the [Wine source](https://gitlab.winehq.org/wine/wine)
+- [JACK API](https://jackaudio.org/api/)
+- [wineasio/wineasio](https://github.com/wineasio/wineasio), the upstream of this fork
 
 ## License
 
-WineASIO is released under the LGPL v2.1 or later.
-
-See LICENSE file for full text.
+The library is licensed under LGPL v2.1 ([COPYING.LIB](../COPYING.LIB)), the settings panel
+under GPL v2+ ([COPYING.GUI](../COPYING.GUI)).

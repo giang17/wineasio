@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   With PipeWire's JACK the loop goes through a relay client, since PipeWire passes no data over a
   link from a client to itself.
 
+### Changed
+
+- **Documentation**: `docs/ARCHITECTURE.md` replaces `WINE11_PORTING.md`,
+  `WINE11_WOW64_ARCHITECTURE.md` and `WINE11_WOW64_32BIT_SOLUTION.md` and describes the current
+  callback path, both WoW64 modes of Wine and the Unix call tables; `docs/DEVELOPMENT.md` is
+  rewritten. The README names its relation to upstream and says what a Wine installation with a
+  32-bit part (`i386-unix/`) needs for 32-bit hosts: `WINEARCH=wow64`.
+
 ---
 
 ## [1.6.3] - 2026-10-08

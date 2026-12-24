@@ -36,14 +36,17 @@ Open an issue describing:
 
 ```bash
 # Ubuntu/Debian
-sudo apt install gcc-mingw-w64 wine-stable wine-stable-dev libjack-jackd2-dev python3-pyqt5
+sudo apt install gcc-mingw-w64 wine-stable wine-stable-dev python3-pyqt5
 
 # Fedora
-sudo dnf install mingw64-gcc mingw32-gcc wine-devel jack-audio-connection-kit-devel python3-qt5
+sudo dnf install mingw64-gcc mingw32-gcc wine-devel python3-qt5
 
 # Arch Linux
-sudo pacman -S mingw-w64-gcc wine wine-staging jack2 python-pyqt5
+sudo pacman -S mingw-w64-gcc wine python-pyqt5
 ```
+
+The driver builds without JACK headers. The loopback test compiles two native JACK clients and
+needs them (`libjack-jackd2-dev` on Debian/Ubuntu).
 
 ### Build
 
@@ -110,7 +113,7 @@ Communication between PE and Unix uses `__wine_unix_call`.
 ## Pull Request Guidelines
 
 1. **One feature per PR** - Keep changes focused
-2. **Update documentation** - README, WINE11_PORTING.md if needed
+2. **Update documentation** - README, docs/ARCHITECTURE.md and docs/DEVELOPMENT.md if needed
 3. **Test thoroughly** - List what you tested in PR description
 4. **Descriptive commits** - Explain what and why
 

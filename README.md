@@ -102,9 +102,8 @@ wine my-32-bit-host.exe
 
 64-bit hosts are not affected.
 
-The details are in [docs/WINE11_PORTING.md](docs/WINE11_PORTING.md),
-[docs/WINE11_WOW64_ARCHITECTURE.md](docs/WINE11_WOW64_ARCHITECTURE.md) and
-[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+How the driver works is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), building,
+testing and debugging in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Legacy build for Wine 10.1 and earlier
 
