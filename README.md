@@ -19,7 +19,8 @@ The fork adds:
   one or two periods of headroom
 - a settings panel that also sets `Output buffering`, saves through the Wine installation that
   runs the host and lists the environment variables that override it
-- [`tests/loopback`](tests/loopback/README.md), a round-trip measurement without audio hardware
+- [`tests/loopback`](tests/loopback/README.md), a round-trip measurement without audio hardware,
+  and [`tests/bufsize`](tests/bufsize/README.md), a test of buffer size changes of the JACK server
 
 The Wine 11 port was offered upstream in January 2026 and declined: upstream does not take
 AI-assisted submissions, and this fork is developed with LLM assistance. Problems with the

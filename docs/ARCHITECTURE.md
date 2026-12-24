@@ -55,7 +55,7 @@ A stream moves through the states Loaded, Initialized, Prepared and Running:
 | Call | Effect |
 |------|--------|
 | `asio_init` | opens the JACK client (with `JackNoStartServer` unless Autostart server is on), registers the ports `in_1`… and `out_1`…, installs the JACK callbacks, activates the client and, with Connect to hardware, connects to the physical ports |
-| `asio_create_buffers` | takes over the buffer pointers of the PE side, marks the channels active; with Fixed buffersize off it sets JACK's buffer size to the host's |
+| `asio_create_buffers` | checks the size (with Fixed buffersize on only JACK's size, otherwise a power of two from 16 to 8192, which JACK is then set to), takes over the buffer pointers of the PE side and their size, marks the channels active |
 | `asio_start` | resets positions and cycle counters, state Running |
 | `asio_stop`, `asio_dispose_buffers`, `asio_exit` | the way back |
 
@@ -160,14 +160,25 @@ new input is copied, because that half is about to be refilled. `GetLatencies()`
 latency range of the first input and output port (or one and two buffer sizes if JACK reports
 none) and adds `Output buffering` times the buffer size to the output.
 
+A cycle whose period is not the size of the host's halves is not one of these. The server's
+buffer size may have changed, or PipeWire runs the client at another quantum than
+`jack_get_buffer_size()` named in `Init()`. `jack_process_callback()` then copies nothing in
+either direction, writes silence to JACK, does not signal a cycle, stores the period as
+JACK's buffer size (what `GetBufferSize()` reports with Fixed buffersize on) and calls `request_period_reset()`, which raises one reset
+request per period size and wakes the callback thread. The host is expected to stop, dispose
+its buffers and create them again with the new size. When the periods match again, the cycles
+continue; with `Output buffering` 1 or 2 the halves filled before the gap are not sent.
+[`tests/bufsize`](../tests/bufsize/README.md) covers this.
+
 Details that matter when changing this path:
 
 - The JACK thread takes no lock. What it shares with the callback thread is written with
-  atomic operations; only the notifications from JACK's non-realtime callbacks (sample rate,
-  buffer size, latency, server shutdown) are kept under a mutex.
-- Those notifications reach the host on the callback thread, together with a buffer switch:
-  `sampleRateDidChange()`, and `asioMessage()` with `kAsioResetRequest` or
-  `kAsioLatenciesChanged`.
+  atomic operations, the reset request for a new period included (JACK's buffer size callback
+  raises it the same way); only the notifications from JACK's other non-realtime callbacks
+  (sample rate, latency, server shutdown) are kept under a mutex.
+- Those notifications reach the host on the callback thread, whether or not the wait ended
+  with a buffer switch: `sampleRateDidChange()`, and `asioMessage()` with `kAsioResetRequest`
+  or `kAsioLatenciesChanged`.
 - The first `asio_wait_callback` of the callback thread raises it to `SCHED_FIFO` at the
   priority JACK gives its clients, if JACK runs in realtime mode.
 - Until the callback thread has asked for its first cycle, and after it has left

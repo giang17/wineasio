@@ -69,6 +69,20 @@ driver has to be registered in that prefix for the architecture under test.
 On a Wine installation that has `i386-unix/`, a 32-bit host needs `WINEARCH=wow64`, for the
 registration as well as for the run.
 
+### Buffer size test
+
+[`tests/bufsize`](../tests/bufsize/README.md) checks the case the loopback test leaves out: a
+JACK period that is not the size of the host's buffers. It starts its own `jackd` with the dummy
+driver and changes that server's buffer size while the stream runs:
+
+```sh
+tests/bufsize/run.sh                        # 64-bit host
+ARCH=32 tests/bufsize/run.sh                # 32-bit host
+```
+
+Expected: `foreign_events=0` and `discontinuities=0` in every run, and `result=-997` for the
+`CreateBuffers()` call with the wrong size.
+
 ### Test programs
 
 The programs in `tests/` are small 32-bit ASIO hosts from the work on 32-bit support. They

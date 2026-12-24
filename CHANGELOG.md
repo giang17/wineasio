@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **A JACK period that is not the size of the host's buffers** was copied into and out of them
+  all the same. With a longer period the input copy wrote over the halves behind the input half,
+  and past the end of the block when the half lay near it; with a shorter one only the beginning
+  of each half went out. It happened when the buffer size of the JACK server changed while a stream
+  ran, until the host had recreated its buffers, and for as long as a host kept buffers of
+  another size. Measured with the new `tests/bufsize` and 256-frame buffers: 190 writes into
+  the host's output halves in 2 s at a period of 1024, 1500 discontinuities in 2 s at a period
+  of 64. Such a cycle is now output as silence, nothing is copied, `bufferSwitch()` is not
+  called and the host gets one `kAsioResetRequest` per period size; `GetBufferSize()` reports
+  the period JACK delivers from then on.
+- **`CreateBuffers()` accepted any buffer size.** As upstream, it now returns `ASE_InvalidMode`
+  for a size other than JACK's while Fixed buffersize is on, and without it for a size that is
+  not a power of two from 16 to 8192; `ASE_HWMalfunction` if JACK refuses the new size.
+- **Notifications could be lost**: the callback thread passed a reset request, a sample rate
+  change or a latency change on to the host only together with a buffer switch, but the wait
+  that read them cleared them also when it ended without one.
+
+### Added
+
+- **Buffer size test** (`tests/bufsize`): runs a test host against a JACK server of its own with
+  the dummy driver, changes the server's buffer size while the stream runs and reports writes of
+  the driver outside its input halves, discontinuities of the output and the reset requests, for
+  a host that ignores the request, one that recreates its buffers, and one that asks for a size
+  JACK does not run at.
+
 ## [1.6.4] - 2026-12-24
 
 ### Added
