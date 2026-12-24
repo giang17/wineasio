@@ -216,6 +216,14 @@ typedef struct {
     volatile LONG late_cycles;              /* cycles output as silence, host too late */
     LONG output_buffering;                  /* periods between bufferSwitch() and JACK output */
 
+    /* The host's buffer halves hold pe_buffer_size frames each. A JACK period of
+     * another size is neither copied into them nor out of them: the cycle is
+     * output as silence and the host is asked once per period size to reset. */
+    LONG pe_buffer_size;                    /* frames per half, set by CreateBuffers() */
+    UINT64 base_seq;                        /* RT thread only, cycle_seq when the periods last began to match */
+    volatile LONG reported_period;          /* period size the host was asked to reset for, 0 = none */
+    volatile LONG period_reset;             /* reset request raised without callback_lock */
+
     /* Config */
     BOOL autoconnect;
     BOOL fixed_bufsize;
@@ -383,6 +391,31 @@ static void send_output(AsioStream *stream, UINT32 seq, BOOL valid, LONG index, 
     }
 }
 
+/* Ask the host to reset because JACK runs at a period of 'nframes' that its
+ * buffers do not have; once per period size. Lock-free: called from the JACK
+ * process thread and from JACK's buffer size callback. */
+static void request_period_reset(AsioStream *stream, jack_nframes_t nframes)
+{
+    uint64_t val = 1;
+
+    if (__atomic_exchange_n(&stream->reported_period, (LONG)nframes, __ATOMIC_ACQ_REL) == (LONG)nframes)
+        return;
+    __atomic_store_n(&stream->period_reset, TRUE, __ATOMIC_RELEASE);
+    eventfd_write(stream->event_fd, val);
+}
+
+static void output_silence(AsioStream *stream, jack_nframes_t nframes)
+{
+    int i;
+
+    for (i = 0; i < stream->num_outputs; i++) {
+        if (stream->outputs[i].port) {
+            void *buf = pjack_port_get_buffer(stream->outputs[i].port, nframes);
+            if (buf) memset(buf, 0, sizeof(jack_default_audio_sample_t) * nframes);
+        }
+    }
+}
+
 /* JACK process callback - runs in realtime thread */
 static int jack_process_callback(jack_nframes_t nframes, void *arg)
 {
@@ -392,15 +425,25 @@ static int jack_process_callback(jack_nframes_t nframes, void *arg)
     int i;
 
     if (stream->state != Running) {
-        /* Output silence */
-        for (i = 0; i < stream->num_outputs; i++) {
-            if (stream->outputs[i].port) {
-                void *buf = pjack_port_get_buffer(stream->outputs[i].port, nframes);
-                if (buf) memset(buf, 0, sizeof(jack_default_audio_sample_t) * nframes);
-            }
-        }
+        output_silence(stream, nframes);
         return 0;
     }
+
+    /* The period is not the size of the host's halves (the server's buffer
+     * size changed, or PipeWire runs the client at another quantum than
+     * jack_get_buffer_size() told): nothing is copied. GetBufferSize() reports
+     * the period JACK delivers from here on, for the buffers the host creates
+     * after the reset. */
+    if ((LONG)nframes != stream->pe_buffer_size) {
+        output_silence(stream, nframes);
+        __atomic_store_n(&stream->buffer_size, (LONG)nframes, __ATOMIC_RELAXED);
+        request_period_reset(stream, nframes);
+        __atomic_store_n(&stream->sample_position, stream->sample_position + nframes, __ATOMIC_RELAXED);
+        __atomic_store_n(&stream->system_time, get_system_time(), __ATOMIC_RELAXED);
+        stream->base_seq = stream->cycle_seq;
+        return 0;
+    }
+    __atomic_store_n(&stream->reported_period, 0, __ATOMIC_RELEASE);
 
     /* The half sent to JACK in this cycle is the one the host filled
      * output_buffering cycles ago: 0 waits for this cycle's bufferSwitch(),
@@ -412,7 +455,7 @@ static int jack_process_callback(jack_nframes_t nframes, void *arg)
     n = stream->output_buffering;
     out_index = stream->buffer_index ^ (n & 1);
     if (n == 2)
-        send_output(stream, (UINT32)(seq - 2), seq > 2, out_index, nframes);
+        send_output(stream, (UINT32)(seq - 2), seq - stream->base_seq > 2, out_index, nframes);
 
     /* Copy JACK input buffers to PE-side buffer
      * Wine 11 WoW64 fix: Use pe_buffer[] instead of audio_buffer
@@ -434,7 +477,7 @@ static int jack_process_callback(jack_nframes_t nframes, void *arg)
 
     signal_cycle(stream, (UINT32)seq);
     if (n != 2)
-        send_output(stream, (UINT32)(seq - n), seq > (UINT64)n, out_index, nframes);
+        send_output(stream, (UINT32)(seq - n), seq - stream->base_seq > (UINT64)n, out_index, nframes);
 
     /* Switch buffers */
     stream->buffer_index = stream->buffer_index ? 0 : 1;
@@ -446,13 +489,14 @@ static int jack_process_callback(jack_nframes_t nframes, void *arg)
 static int jack_buffer_size_callback(jack_nframes_t nframes, void *arg)
 {
     AsioStream *stream = (AsioStream *)arg;
-    
-    stream->buffer_size = nframes;
-    
-    pthread_mutex_lock(&stream->callback_lock);
-    stream->reset_request = TRUE;
-    pthread_mutex_unlock(&stream->callback_lock);
-    
+
+    __atomic_store_n(&stream->buffer_size, (LONG)nframes, __ATOMIC_RELAXED);
+
+    /* A running host has to recreate its buffers, unless they already have
+     * this size. A stopped one reads the size in GetBufferSize(). */
+    if (stream->state == Running && (LONG)nframes != stream->pe_buffer_size)
+        request_period_reset(stream, nframes);
+
     return 0;
 }
 
@@ -758,6 +802,9 @@ static NTSTATUS asio_start(void *args)
     stream->cycle_seq = 0;
     stream->done_seq = 0;
     stream->late_cycles = 0;
+    stream->base_seq = 0;
+    stream->reported_period = 0;
+    stream->period_reset = FALSE;
     /* The PE side starts its callback thread after this call returns; until
      * that thread asks for a cycle, the RT thread does not wait for it. */
     stream->host_attached = FALSE;
@@ -993,11 +1040,32 @@ static NTSTATUS asio_create_buffers(void *args)
         return STATUS_SUCCESS;
     }
     
-    /* Set buffer size if different and not fixed */
-    if (params->buffer_size != stream->buffer_size && !stream->fixed_bufsize) {
-        if (pjack_set_buffer_size)
-            pjack_set_buffer_size(stream->client, params->buffer_size);
-        stream->buffer_size = pjack_get_buffer_size(stream->client);
+    /* As upstream: with a fixed buffer size only JACK's size is accepted,
+     * otherwise a power of two in the range GetBufferSize() reports, which
+     * JACK is then asked for. */
+    if (stream->fixed_bufsize) {
+        if (params->buffer_size != stream->buffer_size) {
+            WARN("CreateBuffers: %d frames requested, JACK runs at %d (fixed buffer size)\n",
+                 (int)params->buffer_size, (int)stream->buffer_size);
+            params->result = ASE_InvalidMode;
+            return STATUS_SUCCESS;
+        }
+    } else {
+        LONG bs = params->buffer_size;
+
+        if (!(bs >= 16 && bs <= 8192 && !(bs & (bs - 1)))) {
+            WARN("CreateBuffers: invalid buffer size %d\n", (int)bs);
+            params->result = ASE_InvalidMode;
+            return STATUS_SUCCESS;
+        }
+        if (bs != stream->buffer_size) {
+            if (pjack_set_buffer_size && pjack_set_buffer_size(stream->client, bs)) {
+                WARN("CreateBuffers: JACK is unable to set the buffer size to %d\n", (int)bs);
+                params->result = ASE_HWMalfunction;
+                return STATUS_SUCCESS;
+            }
+            stream->buffer_size = pjack_get_buffer_size(stream->client);
+        }
     }
     
     /*
@@ -1059,6 +1127,7 @@ static NTSTATUS asio_create_buffers(void *args)
     for (j = 0; j < stream->num_outputs; j++)
         if (stream->outputs[j].active) stream->active_outputs = TRUE;
     
+    stream->pe_buffer_size = params->buffer_size;
     stream->state = Prepared;
     params->result = ASE_OK;
 
@@ -1157,7 +1226,8 @@ static NTSTATUS asio_get_callback(void *args)
     pthread_mutex_lock(&stream->callback_lock);
     params->sample_rate_changed = stream->sample_rate_changed;
     params->new_sample_rate = stream->new_sample_rate;
-    params->reset_request = stream->reset_request;
+    params->reset_request = stream->reset_request
+                            || __atomic_exchange_n(&stream->period_reset, FALSE, __ATOMIC_ACQ_REL);
     params->resync_request = FALSE;
     params->latency_changed = stream->latency_changed;
 
@@ -1245,7 +1315,8 @@ static NTSTATUS asio_wait_callback(void *args)
     pthread_mutex_lock(&stream->callback_lock);
     params->sample_rate_changed = stream->sample_rate_changed;
     params->new_sample_rate = stream->new_sample_rate;
-    params->reset_request = stream->reset_request;
+    params->reset_request = stream->reset_request
+                            || __atomic_exchange_n(&stream->period_reset, FALSE, __ATOMIC_ACQ_REL);
     params->resync_request = FALSE;
     params->latency_changed = stream->latency_changed;
 

@@ -464,25 +464,31 @@ static DWORD WINAPI callback_thread_proc(LPVOID arg)
 
         UNIX_CALL(asio_wait_callback, &params);
 
-        if (params.result == ASE_OK && params.buffer_switch_ready && This->callbacks) {
-            /* Handle sample rate change */
-            if (params.sample_rate_changed) {
-                This->sample_rate = params.new_sample_rate;
-                This->callbacks->sampleRateDidChange(params.new_sample_rate);
-            }
+        if (params.result != ASE_OK || !This->callbacks)
+            continue;
 
-            /* Handle reset request */
-            if (params.reset_request) {
-                This->callbacks->asioMessage(1 /* kAsioSelectorSupported */, 3 /* kAsioResetRequest */, NULL, NULL);
-                This->callbacks->asioMessage(3 /* kAsioResetRequest */, 0, NULL, NULL);
-            }
+        /* Notifications do not wait for a buffer switch: while the JACK period
+         * differs from the size of the host's buffers no cycle is handed over,
+         * and the reset request is what ends that state. */
+        /* Handle sample rate change */
+        if (params.sample_rate_changed) {
+            This->sample_rate = params.new_sample_rate;
+            This->callbacks->sampleRateDidChange(params.new_sample_rate);
+        }
 
-            /* Handle latency change */
-            if (params.latency_changed) {
-                This->callbacks->asioMessage(1, 6 /* kAsioLatenciesChanged */, NULL, NULL);
-                This->callbacks->asioMessage(6, 0, NULL, NULL);
-            }
+        /* Handle reset request */
+        if (params.reset_request) {
+            This->callbacks->asioMessage(1 /* kAsioSelectorSupported */, 3 /* kAsioResetRequest */, NULL, NULL);
+            This->callbacks->asioMessage(3 /* kAsioResetRequest */, 0, NULL, NULL);
+        }
 
+        /* Handle latency change */
+        if (params.latency_changed) {
+            This->callbacks->asioMessage(1, 6 /* kAsioLatenciesChanged */, NULL, NULL);
+            This->callbacks->asioMessage(6, 0, NULL, NULL);
+        }
+
+        if (params.buffer_switch_ready) {
             /* Buffer switch */
             if (This->time_info_mode) {
                 This->host_time.timeInfo.speed = params.time_info.speed;
