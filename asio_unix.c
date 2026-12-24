@@ -223,6 +223,7 @@ typedef struct {
     UINT64 base_seq;                        /* RT thread only, cycle_seq when the periods last began to match */
     volatile LONG reported_period;          /* period size the host was asked to reset for, 0 = none */
     volatile LONG period_reset;             /* reset request raised without callback_lock */
+    volatile LONG period_seen;              /* the process callback has run and stored its period */
 
     /* Config */
     BOOL autoconnect;
@@ -424,19 +425,24 @@ static int jack_process_callback(jack_nframes_t nframes, void *arg)
     LONG n, out_index;
     int i;
 
+    /* The period JACK delivers is the buffer size, whatever jack_get_buffer_size()
+     * said: PipeWire's libjack names its default quantum or the client's latency
+     * until the client runs, and 0 for a moment after jack_activate(). */
+    if (stream->buffer_size != (LONG)nframes)
+        __atomic_store_n(&stream->buffer_size, (LONG)nframes, __ATOMIC_RELAXED);
+    if (!stream->period_seen)
+        __atomic_store_n(&stream->period_seen, TRUE, __ATOMIC_RELEASE);
+
     if (stream->state != Running) {
         output_silence(stream, nframes);
         return 0;
     }
 
     /* The period is not the size of the host's halves (the server's buffer
-     * size changed, or PipeWire runs the client at another quantum than
-     * jack_get_buffer_size() told): nothing is copied. GetBufferSize() reports
-     * the period JACK delivers from here on, for the buffers the host creates
-     * after the reset. */
+     * size or PipeWire's quantum changed): nothing is copied. The host creates
+     * its buffers again after the reset, with the size stored above. */
     if ((LONG)nframes != stream->pe_buffer_size) {
         output_silence(stream, nframes);
-        __atomic_store_n(&stream->buffer_size, (LONG)nframes, __ATOMIC_RELAXED);
         request_period_reset(stream, nframes);
         __atomic_store_n(&stream->sample_position, stream->sample_position + nframes, __ATOMIC_RELAXED);
         __atomic_store_n(&stream->system_time, get_system_time(), __ATOMIC_RELAXED);
@@ -686,6 +692,12 @@ static NTSTATUS asio_init(void *args)
         return STATUS_SUCCESS;
     }
     
+    /* GetBufferSize() has to name the period the client runs at before the host
+     * creates its buffers: wait for the first cycle (see jack_process_callback),
+     * at most 500 ms if the server does not run. */
+    for (i = 0; i < 100 && !__atomic_load_n(&stream->period_seen, __ATOMIC_ACQUIRE); i++)
+        usleep(5000);
+
     /* Auto-connect if requested */
     if (stream->autoconnect) {
         for (i = 0; i < stream->num_inputs && i < stream->jack_num_input_ports; i++) {
