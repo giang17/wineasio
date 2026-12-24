@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   callback path, both WoW64 modes of Wine and the Unix call tables; `docs/DEVELOPMENT.md` is
   rewritten. The README names its relation to upstream and says what a Wine installation with a
   32-bit part (`i386-unix/`) needs for 32-bit hosts: `WINEARCH=wow64`.
+- **`package.sh`** writes the source tarball of a tag or commit with `git archive`, named after
+  the version tag, and its checksum. The script of 1.4.0 copied a fixed list of files, several of
+  which no longer exist, and its binary package installed the 64-bit Unix library of the 32-bit
+  DLL to `i386-unix/`; the binary package is gone.
 
 ---
 
