@@ -7,10 +7,6 @@ Windows.
 
 Used with FL Studio, REAPER, Native Instruments Kontakt, EZkeys and UVI Workstation, among others.
 
-<p align="center">
-  <img src="screenshot.png" alt="Kontakt 7 on the WineASIO driver, the WineASIO client in Patchance and the settings panel" width="800">
-</p>
-
 ## About this fork
 
 This repository is a fork of [wineasio/wineasio](https://github.com/wineasio/wineasio).
@@ -86,8 +82,25 @@ wine "$WINEPREFIX/drive_c/windows/syswow64/regsvr32.exe" wineasio.dll   # for 32
 
 In the new WoW64 mode 32-bit Windows code calls 64-bit Unix libraries, so both `.so` files are
 64-bit and go to `x86_64-unix/`. A Wine built for that mode alone has no `i386-unix/`
-directory. Packages that still ship one (WineHQ's `wine-stable` 11.0 does) have not been
-tested with 32-bit hosts and this build.
+directory.
+
+### Wine packages with a 32-bit part
+
+A Wine installation that has `i386-unix/` (WineHQ's `wine-stable` 11.0 with `wine-stable-i386`)
+starts 32-bit programs in the old WoW64 mode by default. There the 32-bit `wineasio.dll` looks
+for a 32-bit Unix library, which this build does not have: the 32-bit `regsvr32` exits with 3
+and `Failed to get unix library handle, status 0xc0000135`, and a 32-bit host gets
+`0x80040154` (class not registered). `make -f Makefile.wine11 install` does not show that
+failure. With `WINEARCH=wow64` such an installation runs 32-bit programs of a 64-bit prefix in
+the new mode, and the driver loads:
+
+```sh
+export WINEARCH=wow64
+wine "$WINEPREFIX/drive_c/windows/syswow64/regsvr32.exe" wineasio.dll
+wine my-32-bit-host.exe
+```
+
+64-bit hosts are not affected.
 
 The details are in [docs/WINE11_PORTING.md](docs/WINE11_PORTING.md),
 [docs/WINE11_WOW64_ARCHITECTURE.md](docs/WINE11_WOW64_ARCHITECTURE.md) and
@@ -162,7 +175,7 @@ as `a2j:` ports, the Wine side as `a2j:WINE midi driver`.
 
 **The host does not list the driver.** Run `make -f Makefile.wine11 verify`; register again in
 the prefix the host runs in. A 32-bit host needs the registration through the `regsvr32.exe`
-in `syswow64`.
+in `syswow64`, and `WINEARCH=wow64` on a Wine with a 32-bit part (see above).
 
 **"Unix library not found", or the DLL does not load.** Both halves have to be installed, and
 the PE file has to carry the builtin marker (`Makefile.wine11` sets it, but ignores a failing

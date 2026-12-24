@@ -72,9 +72,6 @@ SOURCE_FILES=(
     "wineasio-register"
     "wineasio-register.sh"
     "package.sh"
-
-    # Assets
-    "screenshot.png"
 )
 
 # Create source package directory
