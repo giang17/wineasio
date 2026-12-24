@@ -184,8 +184,14 @@ Details that matter when changing this path:
 - Those notifications reach the host on the callback thread, whether or not the wait ended
   with a buffer switch: `sampleRateDidChange()`, and `asioMessage()` with `kAsioResetRequest`
   or `kAsioLatenciesChanged`.
-- The first `asio_wait_callback` of the callback thread raises it to `SCHED_FIFO` at the
-  priority JACK gives its clients, if JACK runs in realtime mode.
+- The callback thread takes over policy and priority of JACK's process thread in
+  `asio_wait_callback`, as soon as that thread is realtime. They are read from the thread
+  itself: `jack_client_real_time_priority()` returns values like -6 with PipeWire 1.0.5. A user
+  without a realtime limit (`ulimit -r` 0) gets a realtime process thread through RTKit, but the
+  callback thread stays at normal priority there.
+- WineASIO does not call `jack_set_thread_creator()`: the process thread runs no Windows code.
+  With that call, PipeWire before 1.0.8 makes the thread that opened the client realtime instead
+  of the process thread when RTKit is in use (wineasio/wineasio issue 140).
 - Until the callback thread has asked for its first cycle, and after it has left
   (`asio_callback_done` with `detach`), the JACK thread does not wait for it.
 - `systemTime` is read from `CLOCK_BOOTTIME`, the clock behind Wine's `timeGetTime()`.

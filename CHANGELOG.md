@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs, with 750 or 751 discontinuities in 2 s at the period of 128. The buffer size is now the
   period of the process callback, and `Init()` waits for the first cycle, at most 500 ms: 128
   reported in 6 of 6 runs.
+- **The host's `bufferSwitch()` ran without realtime priority with PipeWire.** The callback thread
+  asked libjack for the priority to use, and PipeWire's `jack_client_real_time_priority()` returns
+  values like -6 (1.0.5), so it stayed at normal priority while JACK's thread waited for it. It
+  now takes over the scheduling of JACK's process thread. Measured with PipeWire 1.0.5 at 256
+  frames, a host that computes 2 ms per cycle and two busy processes on the same CPU: 85 to 106
+  discontinuities per 5 s run before, none after, in three runs each. With jackd the priority is
+  the same as before.
 - **`CreateBuffers()` accepted any buffer size.** As upstream, it now returns `ASE_InvalidMode`
   for a size other than JACK's while Fixed buffersize is on, and without it for a size that is
   not a power of two from 16 to 8192; `ASE_HWMalfunction` if JACK refuses the new size.

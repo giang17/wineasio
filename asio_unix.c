@@ -138,8 +138,6 @@ static int (*pjack_set_latency_callback)(jack_client_t*, void (*)(jack_latency_c
 static void (*pjack_port_get_latency_range)(jack_port_t*, jack_latency_callback_mode_t, jack_latency_range_t*);
 static jack_transport_state_t (*pjack_transport_query)(const jack_client_t*, jack_position_t*);
 static void (*pjack_on_shutdown)(jack_client_t*, void (*)(void*), void*);
-static int (*pjack_is_realtime)(jack_client_t*);
-static int (*pjack_client_real_time_priority)(jack_client_t*);
 
 #define JACK_DEFAULT_AUDIO_TYPE "32 bit float mono audio"
 #define JackPortIsInput  0x1
@@ -224,6 +222,7 @@ typedef struct {
     volatile LONG reported_period;          /* period size the host was asked to reset for, 0 = none */
     volatile LONG period_reset;             /* reset request raised without callback_lock */
     volatile LONG period_seen;              /* the process callback has run and stored its period */
+    volatile LONG process_tid;              /* kernel thread id of JACK's process thread, 0 until it ran */
 
     /* Config */
     BOOL autoconnect;
@@ -283,8 +282,6 @@ static BOOL load_jack(void)
     LOAD_SYM(jack_port_get_latency_range)
     LOAD_SYM(jack_transport_query)
     LOAD_SYM(jack_on_shutdown)
-    LOAD_SYM(jack_is_realtime)
-    LOAD_SYM(jack_client_real_time_priority)
 
     #undef LOAD_SYM
     
@@ -430,8 +427,10 @@ static int jack_process_callback(jack_nframes_t nframes, void *arg)
      * until the client runs, and 0 for a moment after jack_activate(). */
     if (stream->buffer_size != (LONG)nframes)
         __atomic_store_n(&stream->buffer_size, (LONG)nframes, __ATOMIC_RELAXED);
-    if (!stream->period_seen)
+    if (!stream->period_seen) {
+        __atomic_store_n(&stream->process_tid, (LONG)syscall(SYS_gettid), __ATOMIC_RELAXED);
         __atomic_store_n(&stream->period_seen, TRUE, __ATOMIC_RELEASE);
+    }
 
     if (stream->state != Running) {
         output_silence(stream, nframes);
@@ -1255,28 +1254,34 @@ static NTSTATUS asio_get_callback(void *args)
 
 /* Give the callback thread the scheduling of the JACK process thread.
  * The RT thread now waits for the host's bufferSwitch() every cycle; WineASIO
- * upstream runs that callback inside the JACK thread itself. Runs once per
- * thread, on the thread that calls asio_wait_callback (the PE callback thread,
- * also under WoW64). */
+ * upstream runs that callback inside the JACK thread itself. Called on the
+ * thread that calls asio_wait_callback (the PE callback thread, also under
+ * WoW64).
+ *
+ * The scheduling is read from the process thread and not asked from libjack:
+ * PipeWire's jack_client_real_time_priority() returns values like -6 although
+ * its thread runs at SCHED_FIFO 83. That thread may get its priority only some
+ * time after its first cycle (RTKit), so this is tried again for a while. */
 static void promote_callback_thread(AsioStream *stream)
 {
-    static __thread BOOL tried;
+    static __thread int tries;
     struct sched_param sp;
-    int prio, err;
+    LONG tid;
+    int policy;
 
-    if (tried) return;
-    tried = TRUE;
-    if (!pjack_is_realtime || !pjack_client_real_time_priority || !pjack_is_realtime(stream->client))
-        return;
-    prio = pjack_client_real_time_priority(stream->client);
-    if (prio <= 0) return;
-    memset(&sp, 0, sizeof(sp));
-    sp.sched_priority = prio;
-    err = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
-    if (err)
-        WARN("callback thread stays at normal priority, SCHED_FIFO %d: %s\n", prio, strerror(err));
+    if (tries >= 1000) return;
+    tries++;
+    tid = __atomic_load_n(&stream->process_tid, __ATOMIC_RELAXED);
+    if (!tid) return;
+    policy = sched_getscheduler(tid);   /* includes SCHED_RESET_ON_FORK if set */
+    if (policy < 0 || sched_getparam(tid, &sp) || sp.sched_priority <= 0)
+        return;                         /* not realtime (yet) */
+    tries = 1000;
+    if (sched_setscheduler(0, policy, &sp))
+        WARN("callback thread stays at normal priority, policy %d priority %d: %s\n",
+             policy, sp.sched_priority, strerror(errno));
     else
-        TRACE("callback thread runs at SCHED_FIFO %d\n", prio);
+        TRACE("callback thread runs at policy %d priority %d\n", policy, sp.sched_priority);
 }
 
 static NTSTATUS asio_wait_callback(void *args)
