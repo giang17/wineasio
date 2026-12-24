@@ -878,7 +878,7 @@ LONG STDMETHODCALLTYPE CreateBuffers(LPWINEASIO iface, ASIOBufferInfo *bufferInf
     params.handle = This->handle;
     params.num_channels = numChannels;
     params.buffer_size = bufferSize;
-    params.buffer_infos = unix_infos;
+    params.buffer_infos = (UINT64)(UINT_PTR)unix_infos;
     
     UNIX_CALL(asio_create_buffers, &params);
     

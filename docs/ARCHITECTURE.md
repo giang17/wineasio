@@ -92,10 +92,8 @@ functions; there are no thunks that convert a 32-bit structure. A parameter stru
 has to have the same layout for both callers: fields of fixed size, and addresses as `UINT64`
 (`asio_handle`, `buffer_ptr[2]`), never as a native pointer.
 
-One structure does not meet this yet: `struct asio_create_buffers_params` carries
-`buffer_infos` as a native pointer. For a 32-bit caller it is 24 bytes with `result` at offset
-20, for the Unix side 32 bytes with `result` at offset 24; the other 23 structures of
-`unixlib.h` have the same size on both sides.
+`unixlib.h` checks this when it is compiled: a `WINEASIO_CHECK_SIZE` line per structure fixes
+its size, and the header is part of the 32-bit PE, the 64-bit PE and the Unix build.
 
 ## The two WoW64 modes
 

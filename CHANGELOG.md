@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   With PipeWire's JACK the loop goes through a relay client, since PipeWire passes no data over a
   link from a client to itself.
 
+### Fixed
+
+- **`CreateBuffers()` with a 32-bit host**: the parameter structure of the call held a native
+  pointer, so it was 24 bytes for the 32-bit DLL and 32 bytes for the Unix library, with the
+  result at different offsets. The Unix side wrote the result 4 bytes behind the structure of
+  the 32-bit caller, and a 32-bit host always got `ASE_OK`: for an input channel that does not
+  exist, 0 instead of `ASE_InvalidParameter`. The address is a `UINT64` now, and `unixlib.h`
+  checks the size of every structure in the 32-bit PE, 64-bit PE and Unix build.
+  `tests/test_create_buffers_result.c` covers the case.
+
 ### Changed
 
 - **Documentation**: `docs/ARCHITECTURE.md` replaces `WINE11_PORTING.md`,

@@ -979,7 +979,7 @@ static NTSTATUS asio_create_buffers(void *args)
 {
     struct asio_create_buffers_params *params = args;
     AsioStream *stream = handle_to_stream(params->handle);
-    struct asio_buffer_info *infos = params->buffer_infos;
+    struct asio_buffer_info *infos = (struct asio_buffer_info *)(UINT_PTR)params->buffer_infos;
     int i, j;
     
     if (!stream || stream->state < Initialized) {

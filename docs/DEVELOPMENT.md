@@ -87,6 +87,11 @@ i686-w64-mingw32-gcc -o test_asio_minimal.exe tests/test_asio_minimal.c -lole32 
 wine test_asio_minimal.exe
 ```
 
+`test_create_buffers_result.c` builds for both architectures. It asks `CreateBuffers()` for a
+channel that does not exist and expects `ASE_InvalidParameter`, then for input 0 and output 0
+and expects `ASE_OK`; it prints `PASS` or `FAIL` and exits with 0 or 1. It needs a running JACK
+server, like the loopback test.
+
 ### Hosts
 
 A change to the driver should be tried with at least one 64-bit and one 32-bit host, and the
@@ -131,7 +136,8 @@ wine reg query 'HKLM\Software\WOW6432Node\ASIO\WineASIO'
 
 1. `unixlib.h`: add `unix_asio_<name>` to `enum unix_funcs`, before `unix_funcs_count`, and a
    `struct asio_<name>_params`. Use fields of fixed size only and `UINT64` for addresses, so
-   the structure is the same for a 32-bit and a 64-bit caller.
+   the structure is the same for a 32-bit and a 64-bit caller, and add a `WINEASIO_CHECK_SIZE`
+   line with its size; the build fails if a caller sees another size.
 2. `asio_unix.c`: write `static NTSTATUS asio_<name>(void *args)` and add it at the same
    position to both `__wine_unix_call_funcs` and `__wine_unix_call_wow64_funcs`. A `C_ASSERT`
    after each table fails the build if a table and the enum differ in length.

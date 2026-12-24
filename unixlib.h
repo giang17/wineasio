@@ -201,7 +201,7 @@ struct asio_create_buffers_params {
     asio_handle handle;
     LONG num_channels;
     LONG buffer_size;
-    struct asio_buffer_info *buffer_infos;  /* Array of buffer_info */
+    UINT64 buffer_infos;  /* address of an array of struct asio_buffer_info */
     HRESULT result;
 };
 
@@ -338,5 +338,39 @@ enum unix_funcs {
 #define kAsioCanReportOverload      0x24042012
 #define kAsioGetInternalBufferSamples 0x25042012
 #define kAsioSupportsInputResampling  0x26092017
+
+/*
+ * Both call tables of the Unix library (__wine_unix_call_funcs and
+ * __wine_unix_call_wow64_funcs) list the same functions, without thunks. Every
+ * structure above therefore has to have one layout for a 32-bit PE caller, a
+ * 64-bit PE caller and the Unix side: fields of fixed size, addresses as UINT64.
+ * The sizes are checked in all three builds.
+ */
+#define WINEASIO_CHECK_SIZE(name, size) \
+    _Static_assert(sizeof(struct name) == (size), #name " must have the same size for every caller")
+WINEASIO_CHECK_SIZE(asio_buffer_info, 24);
+WINEASIO_CHECK_SIZE(asio_channel_info, 52);
+WINEASIO_CHECK_SIZE(asio_time_info, 40);
+WINEASIO_CHECK_SIZE(asio_config, 92);
+WINEASIO_CHECK_SIZE(asio_init_params, 120);
+WINEASIO_CHECK_SIZE(asio_exit_params, 16);
+WINEASIO_CHECK_SIZE(asio_start_params, 16);
+WINEASIO_CHECK_SIZE(asio_stop_params, 16);
+WINEASIO_CHECK_SIZE(asio_get_channels_params, 24);
+WINEASIO_CHECK_SIZE(asio_get_latencies_params, 24);
+WINEASIO_CHECK_SIZE(asio_get_buffer_size_params, 32);
+WINEASIO_CHECK_SIZE(asio_can_sample_rate_params, 24);
+WINEASIO_CHECK_SIZE(asio_get_sample_rate_params, 24);
+WINEASIO_CHECK_SIZE(asio_set_sample_rate_params, 24);
+WINEASIO_CHECK_SIZE(asio_get_channel_info_params, 64);
+WINEASIO_CHECK_SIZE(asio_create_buffers_params, 32);
+WINEASIO_CHECK_SIZE(asio_dispose_buffers_params, 16);
+WINEASIO_CHECK_SIZE(asio_output_ready_params, 16);
+WINEASIO_CHECK_SIZE(asio_get_sample_position_params, 32);
+WINEASIO_CHECK_SIZE(asio_get_callback_params, 96);
+WINEASIO_CHECK_SIZE(asio_wait_callback_params, 104);
+WINEASIO_CHECK_SIZE(asio_callback_done_params, 24);
+WINEASIO_CHECK_SIZE(asio_control_panel_params, 16);
+WINEASIO_CHECK_SIZE(asio_future_params, 32);
 
 #endif /* __WINEASIO_UNIXLIB_H */
