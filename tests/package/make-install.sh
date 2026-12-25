@@ -37,7 +37,12 @@ expect 0 "install without a prefix" noprefix mk install
 grep -q 'still to be done' "$OUT/noprefix.log" && ok "  says that the registration is missing" || fail "  no word on the missing registration"
 sudo rm -f "$WINE_PREFIX"/lib/wine/*/wineasio*
 
-wine wineboot -i >"$OUT/wineboot.log" 2>&1; wineserver -w
+WINEDEBUG=err+all timeout 120 wine wineboot -i >"$OUT/wineboot.log" 2>&1
+rc=$?
+if [ $rc -ne 0 ] || ! timeout 60 wineserver -w || [ ! -f "$HOME/.wine/system.reg" ]; then
+    fail "wineboot created no prefix, exit status $rc:"; tail -5 "$OUT/wineboot.log"
+    wineserver -k; exit 1
+fi
 cp -a "$HOME/.wine" "$HOME/daw prefix"
 expect 2 "register without the driver fails" nodriver mk register
 

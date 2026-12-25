@@ -89,8 +89,13 @@ jobs:
       fail-fast: false
       matrix:
         image: ['ubuntu:22.04', 'ubuntu:24.04', 'fedora:latest', 'archlinux:latest']
-    container: ${{ matrix.image }}
-    timeout-minutes: 30
+    # Docker's seccomp profile on the runners (kernel 7.0, 25.12.2026) answers the socket call
+    # of 32-bit processes with ENOSYS. The 32-bit part of WineHQ's Wine then cannot reach its
+    # wineserver ("wine: socket : Function not implemented") and creates no prefix.
+    container:
+      image: ${{ matrix.image }}
+      options: --security-opt seccomp=unconfined
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
 

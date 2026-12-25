@@ -35,9 +35,12 @@ install_sh --uninstall --no-panel >"$OUT/uninstall0.log" 2>&1
 
 # The prefix is created while the driver is not in the Wine installation, as on
 # a system where WineASIO is new: wineboot copies what it finds there.
-WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' "$WINE" wineboot -i >"$OUT/wineboot.log" 2>&1
-"${WINE}server" -w 2>/dev/null || sleep 3
-[ -f "$WINEPREFIX/system.reg" ] || { fail "wineboot created no prefix"; exit 1; }
+WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d' WINEDEBUG=err+all timeout 120 "$WINE" wineboot -i >"$OUT/wineboot.log" 2>&1
+rc=$?
+if [ $rc -ne 0 ] || ! timeout 60 "${WINE}server" -w || [ ! -f "$WINEPREFIX/system.reg" ]; then
+    fail "wineboot created no prefix, exit status $rc:"; tail -5 "$OUT/wineboot.log"
+    "${WINE}server" -k; exit 1
+fi
 
 install_sh --dry-run >"$OUT/dry.log" 2>&1
 [ ! -e "$WINEPREFIX/drive_c/windows/system32/wineasio64.dll" ] && ok "--dry-run changes nothing" || fail "--dry-run"
