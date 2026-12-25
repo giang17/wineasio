@@ -29,11 +29,11 @@ launchers: $(LAUNCHER32) $(LAUNCHER64)
 
 $(LAUNCHER32): $(LAUNCHER_SRC)
 	@echo "Building 32-bit Windows launcher..."
-	$(MINGW32) -o $@ $< -mwindows -O2
+	$(MINGW32) -o $@ $< -mwindows -O2 -lole32 -luuid
 
 $(LAUNCHER64): $(LAUNCHER_SRC)
 	@echo "Building 64-bit Windows launcher..."
-	$(MINGW64) -o $@ $< -mwindows -O2
+	$(MINGW64) -o $@ $< -mwindows -O2 -lole32 -luuid
 
 # ---------------------------------------------------------------------------------------------------------------------
 # UI code
