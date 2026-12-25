@@ -27,6 +27,33 @@ AI-assisted submissions, and this fork is developed with LLM assistance. Problem
 versions from this repository belong in its
 [issue tracker](https://github.com/giang17/wineasio/issues), not in upstream's.
 
+## Installing the binary package
+
+Versions after 1.6.5 come with a binary package on the
+[releases page](https://github.com/giang17/wineasio/releases), for x86_64, Wine 10.2 or later
+and glibc 2.34 or later. It needs no compiler and no Wine development files:
+
+```sh
+tar -xf wineasio-<version>-x86_64.tar.xz
+cd wineasio-<version>-x86_64
+./install.sh                          # the "wine" in PATH, registers in $WINEPREFIX or ~/.wine
+./install.sh --prefix ~/my-daw-prefix # another Wine prefix
+./install.sh --wine /opt/my-wine      # another Wine installation
+./install.sh --uninstall              # same options
+```
+
+Run it as the user who owns the prefix, not with `sudo`: the script asks for `sudo` where it
+copies into a system directory. It installs the four driver files listed under "What gets
+installed" into the Wine installation, the two DLLs also into the prefix, and the settings panel
+into `/usr/local`; `--dry-run` shows the steps, `--help` lists the other options. It stops if one of
+the files belongs to a package of the distribution. A prefix that another Wine used last is only
+touched after confirmation, because registering there makes Wine update the prefix. After an
+update of the Wine package that replaced or removed its directory, run it again.
+
+The package is built by the workflow `.github/workflows/release.yml`; `sha256sum -c
+--ignore-missing SHA256SUMS.txt` and `gh attestation verify <file> -R giang17/wineasio` check a
+download.
+
 ## Building for Wine 10.2 and later
 
 Needed: MinGW-w64 gcc for both architectures, Wine with its development files, and

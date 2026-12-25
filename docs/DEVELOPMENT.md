@@ -45,7 +45,34 @@ The legacy build (`make 32`, `make 64`) is upstream's and produces `build32/wine
 and `build64/wineasio64.dll.so`. The fork is developed and tested with the `Makefile.wine11`
 build.
 
+### Packages
+
+```sh
+./package.sh v1.2.3              # source tarball of a tag, in dist/
+./package.sh --binary v1.2.3     # and the binary package
+```
+
+Both are made from `git archive` of the commit, not from the working tree. The binary
+package is not tied to the Wine it was built with (tested with 11.0 and 11.23): the PE files look up the Unix call dispatcher in ntdll at run
+time, and the Unix libraries link only against libc. It needs the glibc of the system it was built
+on or a newer one, which is why the release workflow builds on Ubuntu 22.04.
+
+`.github/workflows/release.yml` builds and tests on request (`workflow_dispatch`) and attaches the
+tarballs to the release of the tag when `publish` is set.
+
 ## Testing
+
+### Package test
+
+[`tests/package/run.sh`](../tests/package/run.sh) installs a binary package with its `install.sh`,
+streams through it and removes it. It writes into the Wine installation, so run it in a container;
+`setup.sh` prepares one (Ubuntu, Fedora or Arch) and creates the user `tester`:
+
+```sh
+docker run --rm -it -v "$PWD":/w:ro fedora:latest bash
+/w/tests/package/setup.sh
+su - tester -c 'cp -r /w/tests /w/dist . && tests/package/run.sh dist/wineasio-*-x86_64.tar.xz'
+```
 
 ### Loopback test
 

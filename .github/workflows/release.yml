@@ -1,0 +1,162 @@
+# release.yml -- binary package of WineASIO (giang17/wineasio).
+#
+# Builds the source and the binary tarball of one version tag with package.sh, installs the
+# binary one with its install.sh on Ubuntu (WineHQ packages), Fedora and Arch (their own Wine
+# packages), streams through it with a jackd of its own and, only when asked, attaches the
+# tarballs to the GitHub release of the tag with a build provenance attestation. It runs only
+# on request (workflow_dispatch). The files of a release are not uploaded by hand.
+#
+# Actions are pinned to full commit SHAs, the release in the comment. To update:
+# gh api repos/<action>/releases/latest, then gh api repos/<action>/commits/<tag> --jq .sha.
+
+name: Release package
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Version tag (v1.2.3) to build; any commit for a test run (empty = branch head)
+        required: false
+        default: ''
+      publish:
+        description: Attach the tarballs to the release of that tag (otherwise build and test only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: release-package
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # The binaries need the glibc of the build system or newer: 2.35 at most, that of Ubuntu 22.04.
+    container: ubuntu:22.04
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.ref.outputs.tag }}
+    steps:
+      - name: Install git
+        run: apt-get update -q && apt-get install -y -q --no-install-recommends git ca-certificates
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          fetch-depth: 0                    # git describe needs the version tags
+
+      - name: Resolve the version
+        id: ref
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -eu
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          commit=$(git rev-parse --verify "${INPUT_REF:-HEAD}^{commit}")
+          tag=$(git describe --tags --exact-match --match 'v*' "$commit" 2>/dev/null || true)
+          if [ "$PUBLISH" = true ]; then
+            [ -n "$tag" ] || { echo "::error::publishing needs a version tag, $commit has none"; exit 1; }
+            git merge-base --is-ancestor "$commit" origin/master \
+              || { echo "::error::$tag is not on master"; exit 1; }
+          fi
+          { echo "commit=$commit"; echo "tag=$tag"; } >> "$GITHUB_OUTPUT"
+
+      - name: Install Wine and the compilers
+        run: tests/package/setup.sh
+
+      - name: Build the tarballs
+        env:
+          COMMIT: ${{ steps.ref.outputs.commit }}
+        run: ./package.sh --binary "$COMMIT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: package
+          compression-level: 0              # the archives are compressed already
+          path: dist/
+          retention-days: 14
+
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'fedora:latest', 'archlinux:latest']
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: package
+          path: dist
+
+      - name: Install Wine, jackd and the compilers
+        run: tests/package/setup.sh
+
+      # As a normal user with sudo, the way install.sh is meant to be run.
+      - name: Install, stream, uninstall
+        run: |
+          set -eu
+          cp -r tests dist /home/tester/
+          chown -R tester: /home/tester
+          su - tester -c './tests/package/run.sh dist/wineasio-*-x86_64.tar.xz'
+
+  release:
+    needs: [build, test]
+    if: >-
+      inputs.publish &&
+      github.ref == 'refs/heads/master' &&
+      github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        with:
+          name: package
+          path: dist
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8   # v4.2.2
+        with:
+          subject-path: dist/*.tar.*
+
+      # A release that already exists keeps its text and gets the files. A new one starts with
+      # the entry of its version in CHANGELOG.md.
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -eu
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            name=wineasio-${TAG#v}
+            tar -xzf "dist/$name.tar.gz" "$name/CHANGELOG.md"
+            {
+              awk -v v="[${TAG#v}]" '/^## /{f = index($0, v) > 0; next} f && !/^---$/' "$name/CHANGELOG.md"
+              echo
+              echo "**Install** (Wine 10.2 or later, x86_64)"
+              echo '```'
+              echo "tar -xf $name-x86_64.tar.xz"
+              echo "./$name-x86_64/install.sh"
+              echo '```'
+              echo
+              echo "**Verify**"
+              echo '```'
+              echo "sha256sum -c --ignore-missing SHA256SUMS.txt"
+              echo "gh attestation verify $name-x86_64.tar.xz -R $GITHUB_REPOSITORY"
+              echo '```'
+            } > notes.md
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --notes-file notes.md
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/*.tar.* dist/SHA256SUMS.txt

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **Binary package** (`package.sh --binary`): the driver for 64-bit and 32-bit hosts, the settings
+  panel and `install.sh` in one tarball, so that installing needs no compiler and no Wine
+  development files. `install.sh` finds the Wine installation (WineHQ, Fedora and Arch packages, or
+  a directory given with `--wine`), copies the files, registers the driver in a prefix and removes
+  all of it again with `--uninstall`.
+- **Release workflow** (`.github/workflows/release.yml`): builds the tarballs of a version tag on
+  Ubuntu 22.04, tests them on four systems and attaches them to the release with a build
+  provenance attestation.
+- **Package test** (`tests/package`): installs the package into a prefix of its own, streams
+  through it with the hosts of `tests/bufsize`, uninstalls it and checks that nothing is left.
+
+---
+
 ## [1.6.5] - 2026-12-24
 
 ### Fixed
