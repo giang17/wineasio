@@ -29,7 +29,7 @@ versions from this repository belong in its
 
 ## Installing the binary package
 
-Versions after 1.6.5 come with a binary package on the
+Versions from 1.6.6 on come with a binary package on the
 [releases page](https://github.com/giang17/wineasio/releases), for x86_64, Wine 10.2 or later
 and glibc 2.34 or later. It needs no compiler and no Wine development files:
 
