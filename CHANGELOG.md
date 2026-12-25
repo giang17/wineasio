@@ -28,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The settings panel showed old values for up to 30 seconds after saving**, and OK wrote them back
+  over the ones just saved. It read `user.reg`, which the wineserver writes only every 30 seconds.
+  While a wineserver runs, it now reads the values with `reg query`; without one it reads the file as
+  before and starts no Wine. Measured with a host that opens the panel twice in a row: four of four
+  values changed in the first panel were lost before, none now.
 - **Without PyQt6 and PyQt5 the panel ended without a visible reason** when a host opened it. It now
   names the missing package on stderr and, if one of them is installed, through `kdialog`,
   `zenity`, `xmessage` or `notify-send`.
@@ -36,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   host finds.
 - The panel used the `regedit` in `PATH` if the host was closed while the panel was open. It now
   looks up the Wine of the host when it starts.
+- `tests/bufsize` and `tests/loopback` started Wine once with `winemenubuilder.exe` enabled. With a
+  new prefix on a desktop that pointed file associations of the user to the test prefix.
 - The search for the panel ran in the child process after `fork()`, where a host with several
   threads allows only async-signal-safe functions.
 

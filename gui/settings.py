@@ -118,29 +118,42 @@ ENV_STRINGS  = ("WINEASIO_CLIENT_NAME",)
 
 # ---------------------------------------------------------------------------------------------------------------------
 
-def getWineASIOKeyValue(key: str, default: str):
-    wineFile = os.path.join(WINEPREFIX, "user.reg")
+def isWineserverRunning():
+    # The name of its directory is that of init_server_dir() in Wine's ntdll
+    try:
+        st = os.stat(WINEPREFIX)
+    except OSError:
+        return False
 
-    if not os.path.exists(wineFile):
-        return default
+    return os.path.exists("/tmp/.wine-%d/server-%x-%x/socket" % (os.getuid(), st.st_dev, st.st_ino))
 
-    wineDumpF = open(wineFile, "r")
-    wineDump  = wineDumpF.read()
-    wineDumpF.close()
+def readValuesThroughWine():
+    command = [WINE_LOADER or "wine", "reg", "query", WINEASIO_PREFIX]
 
-    wineDumpSplit = wineDump.split("[Software\\\\Wine\\\\WineASIO]")
+    try:
+        output = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=10, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
 
-    if len(wineDumpSplit) <= 1:
-        return default
+    return dict(re.findall(r"^ +(\S.*?) +REG_DWORD +0x([0-9a-fA-F]+)\s*$", output.decode("utf-8", "replace"), re.M))
 
-    wineDumpSmall = wineDumpSplit[1].split("[")[0]
-    keyDumpSplit  = wineDumpSmall.split('"%s"' % key)
+def readValuesFromFile():
+    try:
+        with open(os.path.join(WINEPREFIX, "user.reg"), "r", errors="replace") as fh:
+            section = fh.read().split("[Software\\\\Wine\\\\WineASIO]")[1].split("\n[")[0]
+    except (OSError, IndexError):
+        return {}
 
-    if len(keyDumpSplit) <= 1:
-        return default
+    return dict(re.findall(r'^"(.+?)"=dword:([0-9a-fA-F]+)\s*$', section, re.M))
 
-    keyDumpSmall = keyDumpSplit[1].split(":")[1].split("\n")[0]
-    return keyDumpSmall
+def readWineASIOValues():
+    # While a wineserver runs, it holds the registry and writes user.reg only every
+    # 30 seconds: the file does not have what was saved a moment ago, and OK would
+    # write its old values back. Without one the file is complete, and there is no
+    # need to start Wine just to show the panel.
+    values = readValuesThroughWine() if isWineserverRunning() else None
+    return readValuesFromFile() if values is None else values
 
 def getEnvOverrides():
     overrides = []
@@ -201,14 +214,19 @@ class WineASIOSettingsDialog(QDialog, Ui_WineASIOSettings):
         self.cb_jack_output_buffering.currentIndexChanged[int].connect(self.slot_flagChanged)
 
     def loadSettings(self):
-        ins  = int(getWineASIOKeyValue("Number of inputs", "00000010"), 16)
-        outs = int(getWineASIOKeyValue("Number of outputs", "00000010"), 16)
-        hw   = bool(int(getWineASIOKeyValue("Connect to hardware", "00000001"), 10))
+        values = readWineASIOValues()
 
-        autostart    = bool(int(getWineASIOKeyValue("Autostart server", "00000000"), 10))
-        fixed_bsize  = bool(int(getWineASIOKeyValue("Fixed buffersize", "00000001"), 10))
-        prefer_bsize = int(getWineASIOKeyValue("Preferred buffersize", "00000400"), 16)
-        out_buffering = int(getWineASIOKeyValue("Output buffering", "00000000"), 16)
+        def number(key: str, default: int):
+            return int(values[key], 16) if key in values else default
+
+        ins  = number("Number of inputs", 16)
+        outs = number("Number of outputs", 16)
+        hw   = bool(number("Connect to hardware", 1))
+
+        autostart     = bool(number("Autostart server", 0))
+        fixed_bsize   = bool(number("Fixed buffersize", 1))
+        prefer_bsize  = number("Preferred buffersize", 1024)
+        out_buffering = number("Output buffering", 0)
 
         # As the driver: anything but 0 to 2 means 0
         if out_buffering not in (0, 1, 2):

@@ -222,13 +222,14 @@ The Windows launchers (`gui/wineasio-settings-launcher.c`) call `ControlPanel()`
 search is the same. If the driver cannot be loaded, they hand `/usr/bin/wineasio-settings` or
 `/usr/local/bin/wineasio-settings` to `start.exe /unix`.
 
-The program (`gui/settings.py`, PyQt5 or PyQt6) reads the values from `user.reg` of `WINEPREFIX`
-and writes them by importing a `.reg` file with `regedit`. The Wine for that is determined when it
-starts: as a child of the host process it takes the `wine` next to that process's executable, so the
-values land in the prefix of the Wine installation that runs the host. Started by hand it uses
-the Wine it lies in, or the `regedit` in `PATH` if there is none or it is in `/usr` or
-`/usr/local`. Without PyQt it says so on stderr and through `kdialog`, `zenity`, `xmessage` or
-`notify-send`, whichever is there.
+The program (`gui/settings.py`, PyQt5 or PyQt6) writes the values by importing a `.reg` file
+with `regedit`. It reads them with `reg query` while a wineserver runs for `WINEPREFIX`,
+because that writes `user.reg` only every 30 seconds, and from `user.reg` otherwise. The Wine
+for both is determined when it starts: as a child of the host process it takes the `wine` next
+to that process's executable, so the values land in the prefix of the Wine installation that
+runs the host. Started by hand it uses the Wine it lies in, or the `wine` and `regedit` in
+`PATH` if there is none or it is in `/usr` or `/usr/local`. Without PyQt it says so on stderr
+and through `kdialog`, `zenity`, `xmessage` or `notify-send`, whichever is there.
 
 ## Registration
 
