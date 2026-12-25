@@ -6,7 +6,8 @@
 # Creates a Wine prefix of its own, unpacks the tarball, runs install.sh against
 # the Wine in PATH (or $WINE), streams with tests/bufsize through a jackd of its
 # own with a 64-bit and a 32-bit host, installs once more over it, uninstalls and
-# checks that nothing is left. It writes into the Wine installation, so it is
+# checks that nothing is left. Then it checks where the driver looks for the
+# settings panel (panel_host.c). It writes into the Wine installation, so it is
 # meant for a container; setup.sh prepares one. Run it as a normal user with sudo.
 # Environment: WINE (default: wine), OUT (default: a new directory in /tmp).
 
@@ -79,11 +80,88 @@ for arch in $arches; do
     else fail "$arch-bit host, exit status $rc:"; sed 's/^/        /' "$log"; fi
 done
 
+# --- the settings panel ----------------------------------------------------------
+# Stand-ins that write down their own path show which panel the driver started.
+stand_in() { mkdir -p "$1"; printf '#!/bin/sh\necho "$0" >> "$PANEL_LOG"\n' > "$1/wineasio-settings"; chmod +x "$1/wineasio-settings"; }
+x86_64-w64-mingw32-gcc -O2 -o "$OUT/panel_host64.exe" "$here/panel_host.c" -lole32 -luuid \
+    && i686-w64-mingw32-gcc -O2 -static-libgcc -o "$OUT/panel_host32.exe" "$here/panel_host.c" -lole32 -luuid || fail "building panel_host.c"
+wine_file=$(command -v "$WINE")
+panel_host() {      # panel_host <arch> [<calls>], output in panel.out, paths of the stand-ins in panel.log
+    export PANEL_LOG=$OUT/panel.log; rm -f "$PANEL_LOG"
+    (
+        [ "$1" = 32 ] && [ -f "$lib/i386-unix/ntdll.so" ] && export WINEARCH=wow64
+        timeout 60 "$wine_file" "$OUT/panel_host$1.exe" "${2-1}" >"$OUT/panel.out" 2>&1
+    )
+}
+opened() {          # opened <what> <path of the panel, or nothing if none is to be found>
+    local got; got=$(cat "$OUT/panel.log" 2>/dev/null)
+    if [ "$got" = "$2" ] && grep -q "^ControlPanel $([ -n "$2" ] && echo 0 || echo -1000)" "$OUT/panel.out"; then ok "$1"
+    else fail "$1: started '$got', expected '$2'"; sed 's/^/        /' "$OUT/panel.out"; fi
+}
+
+launcher() {        # launcher <arch> <what> <path of the panel>
+    local exe=wineasio-settings.exe got
+    [ "$1" = 32 ] || exe=wineasio-settings64.exe
+    rm -f "$PANEL_LOG"
+    (
+        [ "$1" = 32 ] && [ -f "$lib/i386-unix/ntdll.so" ] && export WINEARCH=wow64
+        timeout 60 "$wine_file" "$OUT/pkg/share/wineasio/$exe" >"$OUT/panel.out" 2>&1
+    )
+    sleep 1; got=$(readlink -f "$(cat "$PANEL_LOG" 2>/dev/null)")      # start.exe goes through dosdevices
+    if [ "$got" = "$3" ]; then ok "$2"; else fail "$2: started '$got', expected '$3'"; sed 's/^/        /' "$OUT/panel.out"; fi
+}
+
+# setup.sh installs no PyQt, so the installed panel starts and says what is missing.
+panel_host 64
+grep -q 'wineasio-settings: .* needs PyQt6 or PyQt5' "$OUT/panel.out" \
+    && ok "the installed panel opens from a host and names the missing PyQt" \
+    || { fail "the installed panel:"; sed 's/^/        /' "$OUT/panel.out"; }
+stand_in "$OUT/in path"
+case $lib in /usr/*)
+    # Wine in a directory it shares with everything else: PATH decides
+    sudo install -m 755 "$OUT/in path/wineasio-settings" /usr/bin/wineasio-settings
+    PATH="$OUT/in path:$PATH" panel_host 64
+    opened "Wine in /usr: PATH before /usr/bin" "$OUT/in path/wineasio-settings"
+    sudo rm /usr/bin/wineasio-settings ;;
+esac
+
 if install_sh >"$OUT/again.log" 2>&1; then ok "install over an installed version"; else fail "second install ($OUT/again.log)"; fi
 if install_sh --uninstall >"$OUT/uninstall.log" 2>&1; then ok uninstall; else fail "uninstall ($OUT/uninstall.log)"; fi
 left=$(find -L "$lib" "$WINEPREFIX/drive_c/windows" /usr/local/bin /usr/local/share -maxdepth 2 -name '*wineasio*' 2>/dev/null)
 [ -z "$left" ] && ok "no files left" || fail "files left: $left"
 registered >/dev/null 2>&1 && fail "registry entry left" || ok "no registry entry left"
+
+# The driver is not in the Wine installation any more. In a tree of its own, which
+# WINEDLLPATH names, it takes that tree for its Wine installation.
+for layout in lib/wine lib64/wine-wow64/wine; do
+    root="$OUT/a wine ${layout%%/*}"
+    mkdir -p "$root/$layout"
+    cp -r "$OUT"/pkg/lib/wine/* "$root/$layout/"
+    export WINEDLLPATH=$root/$layout
+    for arch in $arches; do
+        if [ $arch = 64 ]; then dll=wineasio64.dll sys=system32; else dll=wineasio.dll sys=syswow64; fi
+        cp "$root/$layout"/*-windows/$dll "$WINEPREFIX/drive_c/windows/$sys/"
+        (
+            [ $arch = 32 ] && [ -f "$lib/i386-unix/ntdll.so" ] && export WINEARCH=wow64
+            timeout 60 "$wine_file" "C:\\windows\\$sys\\regsvr32.exe" /s $dll
+        ) >>"$OUT/check.log" 2>&1 || fail "registering $dll of $root"
+        what="$arch-bit host, driver in <Wine>/$layout"
+        rm -rf "$root/bin"
+        panel_host $arch;                               opened "$what: no panel" ''
+        PATH="$OUT/in path:$PATH" panel_host $arch;     opened "$what: panel in PATH" "$OUT/in path/wineasio-settings"
+        stand_in "$root/bin"
+        panel_host $arch;                               opened "$what: panel in <Wine>/bin" "$root/bin/wineasio-settings"
+        PATH="$OUT/in path:$PATH" panel_host $arch;     opened "$what: both, that of the Wine is opened" "$root/bin/wineasio-settings"
+        launcher $arch "$what: Windows launcher" "$root/bin/wineasio-settings"
+    done
+done
+# Without the driver the launcher takes the panel from a system directory.
+timeout 60 "$wine_file" 'C:\windows\system32\regsvr32.exe' /s /u wineasio64.dll >>"$OUT/check.log" 2>&1
+unset WINEDLLPATH
+sudo install -m 755 "$OUT/in path/wineasio-settings" /usr/local/bin/wineasio-settings
+launcher 64 "Windows launcher without the driver" /usr/local/bin/wineasio-settings
+sudo rm /usr/local/bin/wineasio-settings
+
 "${WINE}server" -k 2>/dev/null
 echo "== $fails failure(s), logs: $OUT"
 [ "$fails" -eq 0 ]

@@ -17,8 +17,8 @@ The fork adds:
   under the new WoW64 mode
 - output in the same JACK cycle as the host's `bufferSwitch()`, with `Output buffering` to add
   one or two periods of headroom
-- a settings panel that also sets `Output buffering`, saves through the Wine installation that
-  runs the host and lists the environment variables that override it
+- a settings panel that also sets `Output buffering`, is found next to the Wine that runs the
+  host, saves through that Wine and lists the environment variables that override it
 - [`tests/loopback`](tests/loopback/README.md), a round-trip measurement without audio hardware,
   and [`tests/bufsize`](tests/bufsize/README.md), a test of buffer size changes of the JACK server
 
@@ -181,16 +181,26 @@ At 128 frames / 48 kHz the three settings add 0, 2.67 and 5.33 ms of output late
 ### Settings panel
 
 The ASIO control panel button of the host ("Show ASIO Panel" in FL Studio, for instance) opens
-`wineasio-settings`, a PyQt5/PyQt6 program on the Linux side. It sets every option of the table
-except Client name and saves through the `regedit` of the Wine installation that runs the
-host; started by hand it uses the `regedit` in `PATH`. Below the options it lists the
-`WINEASIO_*` variables of its environment that the driver would accept, since these take
-precedence over what the panel saves.
+`wineasio-settings`, a program for Python 3 with PyQt6 or PyQt5 on the Linux side (package
+`python3-pyqt6` on Debian, Ubuntu and Fedora, `python3-pyqt5` on Ubuntu 22.04, `python-pyqt6` on
+Arch Linux). It sets every option of the table except Client name and saves through the `regedit`
+of the Wine installation that runs the host. Below the options it lists the `WINEASIO_*` variables
+of its environment that the driver would accept, since these take precedence over what the panel
+saves.
+
+The driver opens the panel in the `bin/` directory of the Wine installation it belongs to, if there
+is one, otherwise the first in `PATH`, `/usr/bin` and `/usr/local/bin`. A Wine in `/usr` or
+`/usr/local` shares its `bin/` with everything else, so there the search starts with `PATH`.
+Started by hand, a panel inside a Wine installation saves through that Wine, any other through the
+`regedit` in `PATH`.
 
 ```sh
-wineasio-settings                                  # from a terminal
-wine /usr/share/wineasio/wineasio-settings64.exe   # launcher inside Wine
+wineasio-settings                                        # from a terminal
+wine /usr/local/share/wineasio/wineasio-settings64.exe   # launcher inside Wine
 ```
+
+The launcher opens the panel through the driver, like the button of a host. Where the driver is not
+registered, it starts `/usr/bin/wineasio-settings` or `/usr/local/bin/wineasio-settings`.
 
 ## MIDI
 
@@ -219,8 +229,9 @@ strings /opt/wine-stable/lib/wine/x86_64-windows/wineasio64.dll | grep -c 'Wine 
 **No JACK ports.** `jack_lsp` shows whether JACK runs, `jack_lsp | grep -i wine` whether the
 WineASIO client exists; connections are made in QjackCtl, Carla or Patchance.
 
-**The settings panel does not open.** `which wineasio-settings`, then
-`python3 -c "from PyQt5.QtWidgets import QApplication"` (or `PyQt6`).
+**The settings panel does not open.** Start the host from a terminal: the driver says there when it
+finds no `wineasio-settings`, and the panel when PyQt is missing. `python3 -c "import
+PyQt6.QtWidgets"` (or `PyQt5`) checks the latter; the Python used is `/usr/bin/python3` if it exists.
 
 ## Changes and contributing
 

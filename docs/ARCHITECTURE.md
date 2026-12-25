@@ -198,12 +198,37 @@ Details that matter when changing this path:
 
 ## Settings panel
 
-`ControlPanel()` ends in `asio_control_panel`, which forks and executes `wineasio-settings`
-from `PATH`, then `/usr/bin` and `/usr/local/bin`. The program (`gui/settings.py`, PyQt5 or
-PyQt6) reads the values from `user.reg` of `WINEPREFIX` and writes them by importing a `.reg`
-file with `regedit`. Started this way it is a child of the host process; it takes the `wine`
-next to that process's executable, so the values land in the prefix of the Wine installation
-that runs the host. Started by hand it uses the `regedit` in `PATH`.
+`ControlPanel()` ends in `asio_control_panel`, which looks for `wineasio-settings`, forks and
+executes it. The first of these is taken:
+
+1. `bin/` of the Wine installation the Unix library was loaded from. Its root is above the
+   innermost `lib` or `lib64` in the path `dladdr()` gives: `<root>/lib/wine/x86_64-unix`
+   (WineHQ, Arch, a build of one's own) or `<root>/lib64/wine-wow64/wine/x86_64-unix` (Fedora).
+   A panel that comes with the Wine that runs the host so wins over one installed for another.
+2. `PATH`
+3. `/usr/bin`, then `/usr/local/bin`
+
+The first step is left out for a Wine in `/usr` or `/usr/local`: their `bin/` belongs to no Wine
+in particular, and an old panel in `/usr/bin` would hide a newer one in `/usr/local/bin`. The
+search is done before the `fork()`, because the child of a process with several threads may only
+call async-signal-safe functions. If there is no panel, `ControlPanel()` returns
+`ASE_NotPresent` and an `err:` line goes to stderr.
+
+`gui/wineasio-settings` starts `share/wineasio/settings.py` next to its own `bin/`, symbolic links
+resolved; the prefix that `Makefile.wine11`, `gui/Makefile` and `install.sh` write into it is used
+when that file is not there.
+
+The Windows launchers (`gui/wineasio-settings-launcher.c`) call `ControlPanel()` as well, so the
+search is the same. If the driver cannot be loaded, they hand `/usr/bin/wineasio-settings` or
+`/usr/local/bin/wineasio-settings` to `start.exe /unix`.
+
+The program (`gui/settings.py`, PyQt5 or PyQt6) reads the values from `user.reg` of `WINEPREFIX`
+and writes them by importing a `.reg` file with `regedit`. The Wine for that is determined when it
+starts: as a child of the host process it takes the `wine` next to that process's executable, so the
+values land in the prefix of the Wine installation that runs the host. Started by hand it uses
+the Wine it lies in, or the `regedit` in `PATH` if there is none or it is in `/usr` or
+`/usr/local`. Without PyQt it says so on stderr and through `kdialog`, `zenity`, `xmessage` or
+`notify-send`, whichever is there.
 
 ## Registration
 

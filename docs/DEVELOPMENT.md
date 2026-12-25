@@ -142,6 +142,8 @@ server, like the loopback test.
 
 A change to the driver should be tried with at least one 64-bit and one 32-bit host, and the
 settings panel opened from a host once (`ControlPanel()` starts it from the Unix side).
+`tests/package/panel_host.c` is a host that does only that; `tests/package/run.sh` uses it to check
+which `wineasio-settings` is started.
 
 ## Debugging
 

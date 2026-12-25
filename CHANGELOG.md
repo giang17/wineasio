@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **The settings panel is found next to the Wine that runs the host**: `ControlPanel()` first looks
+  for `bin/wineasio-settings` in the Wine installation the driver was loaded from, then, as
+  before, in `PATH`, `/usr/bin` and `/usr/local/bin`. A Wine that is unpacked somewhere can bring its
+  own panel that way. For a Wine in `/usr` or `/usr/local` nothing changes.
+- **`tests/package` checks which panel is opened**, with the new host `panel_host.c`.
+
+### Changed
+
+- `wineasio-settings` finds its files relative to itself, also through a symbolic link, so that a
+  directory with the panel can be moved.
+- Started by hand from a Wine installation that contains it, the panel saves through that Wine
+  instead of the `regedit` in `PATH`.
+- `ControlPanel()` returns `ASE_NotPresent` and writes an `err:` line if there is no panel. It
+  returned `ASE_OK` before and said nothing.
+
+### Fixed
+
+- **Without PyQt6 and PyQt5 the panel ended without a visible reason** when a host opened it. It now
+  names the missing package on stderr and, if one of them is installed, through `kdialog`,
+  `zenity`, `xmessage` or `notify-send`.
+- **The Windows launchers did not find a panel in `/usr/local/bin`**, where `install.sh` puts it, and
+  ended with exit status 0. They now open it through the driver and find what the button of a
+  host finds.
+- The panel used the `regedit` in `PATH` if the host was closed while the panel was open. It now
+  looks up the Wine of the host when it starts.
+- The search for the panel ran in the child process after `fork()`, where a host with several
+  threads allows only async-signal-safe functions.
+
+---
+
 ## [1.6.6] - 2026-12-25
 
 The driver and the settings panel are unchanged from 1.6.5; this version is about installing them.
