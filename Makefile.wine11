@@ -173,9 +173,9 @@ $(BUILD_DIR)/$(SO32): $(UNIX_SOURCES) unixlib.h | $(BUILD_DIR)
 		-o $@ $(UNIX_SOURCES) \
 		$(UNIX_LDFLAGS) $(UNIX_LIBS)
 
-install: install64 install32 install-gui register
-	@echo ""
-	@echo "Installation complete!"
+# The registration runs when all files are in place, also with "make -j"
+install: install64 install32 install-gui
+	@$(MAKE) --no-print-directory -f $(firstword $(MAKEFILE_LIST)) register
 	@echo ""
 	@echo "WineASIO Settings GUI installed to $(GUI_BIN_DIR)/wineasio-settings"
 	@echo "You can launch it from FL Studio's ASIO control panel button,"
@@ -229,21 +229,21 @@ uninstall-gui:
 	sudo rm -rf $(DESTDIR)$(GUI_SHARE_DIR)
 	@echo "GUI removed"
 
+# install.sh copies the DLLs into the Wine prefix, without which regsvr32 cannot
+# load them there, and registers them with the Wine they were installed into.
+# WINEPREFIX names the prefix (default ~/.wine). Under "sudo make" it runs as the
+# user who called sudo: the prefix is that user's, not root's.
+# Exit status 2 (no prefix yet, or one of another Wine) is no error of the
+# installation; install.sh says what is left to do.
+REGISTER = $(if $(filter-out root,$(SUDO_USER)),sudo -H -u $(SUDO_USER)) ./install.sh --register-only \
+	--wine "$(WINE_PREFIX)" $(if $(WINEPREFIX),--prefix "$(WINEPREFIX)")
+
 register:
 	@echo ""
-	@echo "Registering WineASIO..."
-	@echo "  64-bit registration..."
-	-wine regsvr32 wineasio64.dll 2>/dev/null || true
-	@echo "  32-bit registration (using syswow64 regsvr32 for WoW64)..."
-	-wine ~/.wine/drive_c/windows/syswow64/regsvr32.exe wineasio.dll 2>/dev/null || true
-	@echo ""
-	@echo "Registration complete. You can verify with:"
-	@echo "  wine reg query 'HKLM\\Software\\ASIO\\WineASIO'"
+	@$(REGISTER) || [ $$? -eq 2 ]
 
 unregister:
-	@echo "Unregistering WineASIO..."
-	-wine regsvr32 /u wineasio64.dll 2>/dev/null || true
-	-wine ~/.wine/drive_c/windows/syswow64/regsvr32.exe /u wineasio.dll 2>/dev/null || true
+	@$(REGISTER) --uninstall || [ $$? -eq 2 ]
 
 clean:
 	rm -rf $(BUILD_DIR)

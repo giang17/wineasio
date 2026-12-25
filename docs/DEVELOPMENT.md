@@ -52,10 +52,11 @@ build.
 ./package.sh --binary v1.2.3     # and the binary package
 ```
 
-Both are made from `git archive` of the commit, not from the working tree. The binary
-package is not tied to the Wine it was built with (tested with 11.0 and 11.23): the PE files look up the Unix call dispatcher in ntdll at run
-time, and the Unix libraries link only against libc. It needs the glibc of the system it was built
-on or a newer one, which is why the release workflow builds on Ubuntu 22.04.
+Both are made from `git archive` of the commit, not from the working tree. The binary package is
+not tied to the Wine it was built with (tested with 11.0 and 11.23): the PE files look up the
+Unix call dispatcher in ntdll at run time, and the Unix libraries link only against libc. It
+needs the glibc of the system it was built on or a newer one, which is why the release workflow
+builds on Ubuntu 22.04.
 
 `.github/workflows/release.yml` builds and tests on request (`workflow_dispatch`) and attaches the
 tarballs to the release of the tag when `publish` is set.
@@ -73,6 +74,9 @@ docker run --rm -it -v "$PWD":/w:ro fedora:latest bash
 /w/tests/package/setup.sh
 su - tester -c 'cp -r /w/tests /w/dist . && tests/package/run.sh dist/wineasio-*-x86_64.tar.xz'
 ```
+
+`tests/package/make-install.sh` does the same for `make -f Makefile.wine11 install` (Ubuntu, from a
+copy of the source tree, with a user who has no `~/.wine` yet).
 
 ### Loopback test
 

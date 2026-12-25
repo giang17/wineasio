@@ -40,14 +40,11 @@ sudo cp wineasio.dll /opt/wine-stable/lib/wine/i386-windows/
 sudo cp wineasio.so /opt/wine-stable/lib/wine/i386-unix/
 ```
 
-Then register the driver:
+Then register the driver, from the root of the source tree (`--prefix` for another prefix than
+`~/.wine`):
 
 ```bash
-# 64-bit
-wine regsvr32 wineasio64.dll
-
-# 32-bit (WoW64)
-wine ~/.wine/drive_c/windows/syswow64/regsvr32.exe wineasio.dll
+./install.sh --register-only --wine /opt/wine-stable
 ```
 
 ## Manual Docker Commands

@@ -76,27 +76,29 @@ JACK).
 
 ```sh
 make -f Makefile.wine11 all            # both architectures; "64" or "32" for one
-sudo make -f Makefile.wine11 install   # driver, settings panel, registration
+make -f Makefile.wine11 install        # driver, settings panel, registration; calls sudo itself
 make -f Makefile.wine11 verify         # files in place, registry entries present
 ```
 
 `install` copies the driver into the Wine installation under `WINE_PREFIX` (default
 `/opt/wine-stable`, where the WineHQ packages live), the settings panel under `PREFIX`
-(default `/usr`), and registers the driver in the default Wine prefix, `~/.wine`.
+(default `/usr`), and registers the driver in the Wine prefix `WINEPREFIX` names (default
+`~/.wine`). Registering is done by `install.sh --register-only`, which also copies the two DLLs
+into the prefix: `regsvr32` does not find them in a prefix that is older than the driver
+otherwise. If there is no prefix yet, or one that another Wine used last, it says so; `make -f
+Makefile.wine11 register` does the registration later.
 
 For a self-built Wine, or one in another location, name it and put its `bin/` first in `PATH`:
 
 ```sh
 PATH=/path/to/wine/bin:$PATH make -f Makefile.wine11 all WINE_PREFIX=/path/to/wine
-sudo make -f Makefile.wine11 install WINE_PREFIX=/path/to/wine
+make -f Makefile.wine11 install WINE_PREFIX=/path/to/wine
 ```
 
 To register the driver in another Wine prefix:
 
 ```sh
-export WINEPREFIX=~/my-daw-prefix
-wine regsvr32 wineasio64.dll
-wine "$WINEPREFIX/drive_c/windows/syswow64/regsvr32.exe" wineasio.dll   # for 32-bit hosts
+./install.sh --register-only --wine /opt/wine-stable --prefix ~/my-daw-prefix
 ```
 
 ### What gets installed
@@ -118,14 +120,12 @@ A Wine installation that has `i386-unix/` (WineHQ's `wine-stable` 11.0 with `win
 starts 32-bit programs in the old WoW64 mode by default. There the 32-bit `wineasio.dll` looks
 for a 32-bit Unix library, which this build does not have: the 32-bit `regsvr32` exits with 3
 and `Failed to get unix library handle, status 0xc0000135`, and a 32-bit host gets
-`0x80040154` (class not registered). `make -f Makefile.wine11 install` does not show that
-failure. With `WINEARCH=wow64` such an installation runs 32-bit programs of a 64-bit prefix in
-the new mode, and the driver loads:
+`0x80040154` (class not registered). With `WINEARCH=wow64` such an installation runs 32-bit
+programs of a 64-bit prefix in the new mode, and the driver loads. `install.sh` and `make
+install` register it that way; the host needs the variable as well:
 
 ```sh
-export WINEARCH=wow64
-wine "$WINEPREFIX/drive_c/windows/syswow64/regsvr32.exe" wineasio.dll
-wine my-32-bit-host.exe
+WINEARCH=wow64 wine my-32-bit-host.exe
 ```
 
 64-bit hosts are not affected.
@@ -201,8 +201,8 @@ as `a2j:` ports, the Wine side as `a2j:WINE midi driver`.
 ## Troubleshooting
 
 **The host does not list the driver.** Run `make -f Makefile.wine11 verify`; register again in
-the prefix the host runs in. A 32-bit host needs the registration through the `regsvr32.exe`
-in `syswow64`, and `WINEARCH=wow64` on a Wine with a 32-bit part (see above).
+the prefix the host runs in (`install.sh --register-only`, see above). A 32-bit host needs
+`WINEARCH=wow64` on a Wine with a 32-bit part.
 
 **"Unix library not found", or the DLL does not load.** Both halves have to be installed, and
 the PE file has to carry the builtin marker (`Makefile.wine11` sets it, but ignores a failing

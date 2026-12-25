@@ -110,6 +110,15 @@ jobs:
           chown -R tester: /home/tester
           su - tester -c './tests/package/run.sh dist/wineasio-*-x86_64.tar.xz'
 
+      # The Wine headers and winebuild come with WineHQ's packages only.
+      - name: make install from the source tree
+        if: startsWith(matrix.image, 'ubuntu:')
+        run: |
+          set -eu
+          tar -C /home/tester -xzf dist/wineasio-*[0-9a-f].tar.gz
+          chown -R tester: /home/tester
+          su - tester -c './wineasio-*/tests/package/make-install.sh'
+
   release:
     needs: [build, test]
     if: >-

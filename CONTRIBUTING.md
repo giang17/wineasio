@@ -54,11 +54,11 @@ needs them (`libjack-jackd2-dev` on Debian/Ubuntu).
 # Build both architectures
 make -f Makefile.wine11 all
 
-# Install locally
-sudo make -f Makefile.wine11 install
+# Install locally and register in ~/.wine (calls sudo itself)
+make -f Makefile.wine11 install
 
-# Register
-make -f Makefile.wine11 register
+# Register in another prefix
+make -f Makefile.wine11 register WINEPREFIX=~/my-daw-prefix
 ```
 
 ### Testing

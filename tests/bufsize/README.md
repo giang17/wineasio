@@ -35,8 +35,8 @@ client then runs at 128: the case of wineasio/wineasio issue 139.
 
 - `jackd` (jackd2), or `pipewire` and `pw-jack` for `SERVER=pipewire`; the server is started
   and stopped by the script;
-- WineASIO built and registered in the prefix (`wine regsvr32 wineasio64.dll`; for `ARCH=32`
-  the 32-bit `regsvr32` with `wineasio.dll`);
+- WineASIO built and registered in the prefix (`install.sh --register-only`, for 64-bit
+  and 32-bit hosts);
 - `gcc` with the JACK headers, and MinGW: `x86_64-w64-mingw32-gcc`, plus `i686-w64-mingw32-gcc`
   for the 32-bit host.
 

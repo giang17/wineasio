@@ -11,12 +11,15 @@
 # itself when it copies into a directory that user cannot write to.
 #
 #   --no-register     copy the files only
+#   --register-only   the prefix only: the driver is in the Wine installation
+#                     already (also after "make install", and with --uninstall)
 #   --no-panel        leave out the settings panel
 #   --panel-dir DIR   where the panel goes (default: /usr/local)
 #   --yes             do not ask, also not when this Wine would update the prefix
 #   --dry-run         show what would be done and change nothing
 #
-# To register the driver in more prefixes, run it again with another --prefix.
+# To register the driver in more prefixes, run it with --register-only and another
+# --prefix. Exit status: 0 done, 1 failed, 2 files in place but not registered.
 
 set -eu
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -26,7 +29,7 @@ die()  { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 usage() { sed -n '2,/^$/{s/^# \{0,1\}//;p}' "$0"; }
 
 wine_arg='' prefix=${WINEPREFIX:-$HOME/.wine} action=install
-register=1 panel=1 panel_dir=/usr/local yes='' dry=''
+register=1 copy=1 panel=1 panel_dir=/usr/local yes='' dry=''
 while [ $# -gt 0 ]; do
     case $1 in
         --wine|--prefix|--panel-dir)
@@ -39,6 +42,7 @@ while [ $# -gt 0 ]; do
             shift ;;
         --uninstall) action=uninstall ;;
         --no-register) register= ;;
+        --register-only) copy='' panel='' ;;
         --no-panel) panel= ;;
         --yes) yes=1 ;;
         --dry-run) dry=1 ;;
@@ -51,9 +55,10 @@ done
 [ "$(uname -m)" = x86_64 ] || die "this package is for x86_64"
 [ -z "${SUDO_UID-}" ] || [ "$SUDO_UID" = 0 ] \
     || die "run it without sudo: it would register the driver in root's prefix, or leave root's files in yours"
-[ -f "$here/lib/wine/x86_64-windows/wineasio64.dll" ] \
+[ -n "$copy$register" ] || die "--no-register and --register-only exclude each other"
+[ -z "$copy" ] || [ -f "$here/lib/wine/x86_64-windows/wineasio64.dll" ] \
     || die "no driver next to this script. It belongs to the binary package (wineasio-<version>-x86_64.tar.xz); in the source tree use Makefile.wine11"
-version=$(cat "$here/VERSION" 2>/dev/null || echo unknown)
+version=$(cat "$here/VERSION" 2>/dev/null || true)
 case $prefix in /*) ;; *) prefix=$PWD/$prefix ;; esac
 case $panel_dir in /*) ;; *) panel_dir=$PWD/$panel_dir ;; esac
 
@@ -97,12 +102,18 @@ if [ -d "$libwine/i386-windows" ]; then
     files+=(i386-windows/wineasio.dll x86_64-unix/wineasio.so)
 fi
 
-say "WineASIO $version"
+if [ -z "$copy" ] && [ "$action" = install ]; then
+    [ -f "$libwine/x86_64-windows/wineasio64.dll" ] && [ -f "$libwine/x86_64-unix/wineasio64.so" ] \
+        || die "the driver is not installed in $libwine"
+    [ -f "$libwine/i386-windows/wineasio.dll" ] && [ -f "$libwine/x86_64-unix/wineasio.so" ] || have32=''
+fi
+
+say "WineASIO${version:+ $version}"
 say "  Wine:    $wine ($wine_version)"
 say "  Driver:  $libwine"
 [ -n "$panel" ] && say "  Panel:   $panel_dir"
 [ -n "$register" ] && say "  Prefix:  $prefix"
-[ -n "$have32" ] || say "Note: this Wine has no 32-bit part; the driver for 32-bit hosts is left out"
+[ -n "$have32" ] || say "Note: no 32-bit part in $libwine; the driver for 32-bit hosts is left out"
 
 # --- helpers ---------------------------------------------------------------------
 
@@ -183,8 +194,8 @@ regsvr32_32() { run_wine32 'C:\windows\syswow64\regsvr32.exe' /s "$@" wineasio.d
 
 # --- install ---------------------------------------------------------------------
 
-do_install() {
-    local f pkg rc=0
+copy_driver() {
+    local f pkg
     for f in "${files[@]}"; do
         pkg=$(owner_of "$libwine/$f")
         [ -z "$pkg" ] || die "$libwine/$f belongs to the package \"$pkg\"; remove that package first"
@@ -195,26 +206,33 @@ do_install() {
         case $f in *.so) put 755 "$here/lib/wine/$f" "$libwine/$f" ;;
                    *)    put 644 "$here/lib/wine/$f" "$libwine/$f" ;; esac
     done
+}
 
-    if [ -n "$panel" ]; then
-        say "Copying the settings panel"
-        for f in settings.py ui_settings.py wineasio-settings.exe wineasio-settings64.exe; do
-            put 644 "$here/share/wineasio/$f" "$panel_dir/share/wineasio/$f"
-        done
-        local tmp; tmp=$(mktemp)
-        sed "s?X-PREFIX-X?$panel_dir?" "$here/bin/wineasio-settings" > "$tmp"
-        put 755 "$tmp" "$panel_dir/bin/wineasio-settings"
-        rm -f "$tmp"
-        python3 -c 'import PyQt6.QtWidgets' 2>/dev/null || python3 -c 'import PyQt5.QtWidgets' 2>/dev/null \
-            || say "Note: the settings panel needs PyQt6 or PyQt5 for python3, which is not installed"
-    fi
+copy_panel() {
+    local f tmp
+    say "Copying the settings panel"
+    for f in settings.py ui_settings.py wineasio-settings.exe wineasio-settings64.exe; do
+        put 644 "$here/share/wineasio/$f" "$panel_dir/share/wineasio/$f"
+    done
+    tmp=$(mktemp)
+    sed "s?X-PREFIX-X?$panel_dir?" "$here/bin/wineasio-settings" > "$tmp"
+    put 755 "$tmp" "$panel_dir/bin/wineasio-settings"
+    rm -f "$tmp"
+    python3 -c 'import PyQt6.QtWidgets' 2>/dev/null || python3 -c 'import PyQt5.QtWidgets' 2>/dev/null \
+        || say "Note: the settings panel needs PyQt6 or PyQt5 for python3, which is not installed"
+}
 
+do_install() {
+    local rc=0 from=$here/lib/wine
+    if [ -n "$copy" ]; then copy_driver; else from=$libwine; fi
+    [ -z "$panel" ] || copy_panel
     [ -n "$register" ] || return 0
     if ! prefix_usable; then return 2; fi
     say "Registering in $prefix"
-    # Wine finds a builtin module through its file in the prefix.
-    put 644 "$here/lib/wine/x86_64-windows/wineasio64.dll" "$windows/system32/wineasio64.dll"
-    [ -z "$have32" ] || put 644 "$here/lib/wine/i386-windows/wineasio.dll" "$windows/syswow64/wineasio.dll"
+    # Wine finds a builtin module through its file in the prefix. wineboot puts it
+    # there only when it creates or updates a prefix after the installation.
+    put 644 "$from/x86_64-windows/wineasio64.dll" "$windows/system32/wineasio64.dll"
+    [ -z "$have32" ] || put 644 "$from/i386-windows/wineasio.dll" "$windows/syswow64/wineasio.dll"
     [ -z "$dry" ] || { say "  would run: regsvr32 for the driver"; return 0; }
     if regsvr32_64; then say "  64-bit hosts: registered"
     else say "  64-bit hosts: FAILED (regsvr32 exit status $?)"; rc=1; fi
@@ -240,11 +258,13 @@ do_uninstall() {
         drop "$windows/system32/wineasio64.dll"
         drop "$windows/syswow64/wineasio.dll"
     fi
-    say "Removing the driver"
-    for f in "${files[@]}"; do
-        if [ -n "$(owner_of "$libwine/$f")" ]; then say "  left in place, belongs to a package: $libwine/$f"
-        else drop "$libwine/$f"; fi
-    done
+    if [ -n "$copy" ]; then
+        say "Removing the driver"
+        for f in "${files[@]}"; do
+            if [ -n "$(owner_of "$libwine/$f")" ]; then say "  left in place, belongs to a package: $libwine/$f"
+            else drop "$libwine/$f"; fi
+        done
+    fi
     if [ -n "$panel" ]; then
         say "Removing the settings panel"
         for f in settings.py ui_settings.py wineasio-settings.exe wineasio-settings64.exe; do
@@ -263,6 +283,6 @@ if [ "$action" = install ]; then do_install || rc=$?; else do_uninstall || rc=$?
 case $rc in
     0) say "Done." ;;
     2) say "The files are in place, the registration is still to be done." ;;
-    *) say "The files are in place, but registering failed. For details: WINEDEBUG=err+all $0 --prefix $prefix" ;;
+    *) say "The files are in place, but registering failed. For details: WINEDEBUG=err+all $0 --register-only --wine $wine --prefix $prefix" ;;
 esac
 exit $rc

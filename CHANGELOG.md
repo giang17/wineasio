@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`make -f Makefile.wine11 install` did not register the driver** in a Wine prefix that was older
+  than the driver, and still ended with "Installation complete!": the DLLs were only copied into
+  the Wine installation, `regsvr32` could not load them (exit status 3), and the message was
+  discarded. With `sudo make`, as the README had it, the registration ran as root and not in the
+  prefix of the user. It now copies the DLLs into the prefix, runs with the Wine named by
+  `WINE_PREFIX` as the user who called `sudo`, takes the prefix from `WINEPREFIX`, and a failing
+  `regsvr32` fails the make.
+
 ### Added
 
 - **Binary package** (`package.sh --binary`): the driver for 64-bit and 32-bit hosts, the settings
@@ -21,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   provenance attestation.
 - **Package test** (`tests/package`): installs the package into a prefix of its own, streams
   through it with the hosts of `tests/bufsize`, uninstalls it and checks that nothing is left.
+  `make-install.sh` there checks the installation from the source tree.
 
 ---
 

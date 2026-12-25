@@ -17,8 +17,8 @@ It also reports:
 ## Requirements
 
 - a running JACK server: jackd, or PipeWire's JACK (none is started by the test);
-- WineASIO built and registered in the prefix (`wine regsvr32 wineasio64.dll`, and
-  `wine regsvr32 wineasio.dll` for `ARCH=32`);
+- WineASIO built and registered in the prefix (`install.sh --register-only`, for 64-bit
+  and 32-bit hosts);
 - `gcc` with the JACK headers, and MinGW: `x86_64-w64-mingw32-gcc`, plus `i686-w64-mingw32-gcc`
   for the 32-bit host.
 
