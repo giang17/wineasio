@@ -108,7 +108,7 @@ for mode in $MODES; do
     fi
     start_server "$OUT/$mode.server" || { echo "ERROR: $SERVER did not start"; cat "$OUT/$mode.server"; exit 1; }
 
-    winstop=$(env -u DISPLAY WAYLAND_DISPLAY=none WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE" winepath -w "$stop" 2>/dev/null | tr -d '\r')
+    winstop=$(env -u DISPLAY WAYLAND_DISPLAY=none WINEPREFIX="$PREFIX" WINEDEBUG=-all WINEDLLOVERRIDES="winemenubuilder.exe=d" "$WINE" winepath -w "$stop" 2>/dev/null | tr -d '\r')
     [ -n "$winstop" ] || winstop="Z:$(printf '%s' "$stop" | sed 's#/#\\#g')"
     env -u DISPLAY WAYLAND_DISPLAY=none WINEPREFIX="$PREFIX" WINEDEBUG="${WINEDEBUG:-err+heap,warn+heap}" \
         WINEDLLOVERRIDES="winemenubuilder.exe=d" WINEASIO_CONNECT_TO_HARDWARE=off \

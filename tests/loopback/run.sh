@@ -150,7 +150,7 @@ echo "== Control case: native JACK client"
 run_one control "$OUT/control.arm" "$OUT/jack_loopback" || exit 1
 
 echo "== WineASIO"
-winarm=$(WINEPREFIX="$PREFIX" WINEDEBUG=-all "$WINE" winepath -w "$OUT/wineasio.arm" 2>/dev/null | tr -d '\r')
+winarm=$(WINEPREFIX="$PREFIX" WINEDEBUG=-all WINEDLLOVERRIDES="winemenubuilder.exe=d" "$WINE" winepath -w "$OUT/wineasio.arm" 2>/dev/null | tr -d '\r')
 [ -n "$winarm" ] || winarm="Z:$(printf '%s' "$OUT/wineasio.arm" | sed 's#/#\\#g')"
 run_one wineasio "$winarm" env WINEPREFIX="$PREFIX" WINEDEBUG=-all WINEDLLOVERRIDES="winemenubuilder.exe=d" "$WINE" "$OUT/asio_loopback$ARCH.exe" || exit 1
 
