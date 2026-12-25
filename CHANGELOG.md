@@ -7,14 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.6.7] - 2026-12-25
 
 ### Added
 
 - **The settings panel is found next to the Wine that runs the host**: `ControlPanel()` first looks
   for `bin/wineasio-settings` in the Wine installation the driver was loaded from, then, as
   before, in `PATH`, `/usr/bin` and `/usr/local/bin`. A Wine that is unpacked somewhere can bring its
-  own panel that way. For a Wine in `/usr` or `/usr/local` nothing changes.
+  own panel that way. For a Wine in `/usr` or `/usr/local` the search is as before.
 - **`tests/package` checks which panel is opened**, with the new host `panel_host.c`.
 
 ### Changed
@@ -409,7 +409,8 @@ Successfully tested with:
 
 ---
 
-[Unreleased]: https://github.com/giang17/wineasio/compare/v1.6.6...HEAD
+[Unreleased]: https://github.com/giang17/wineasio/compare/v1.6.7...HEAD
+[1.6.7]: https://github.com/giang17/wineasio/releases/tag/v1.6.7
 [1.6.6]: https://github.com/giang17/wineasio/releases/tag/v1.6.6
 [1.6.5]: https://github.com/giang17/wineasio/releases/tag/v1.6.5
 [1.6.4]: https://github.com/giang17/wineasio/releases/tag/v1.6.4
