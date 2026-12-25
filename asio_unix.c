@@ -24,6 +24,7 @@
 #endif
 
 /* config.h is not needed - we define what we need directly */
+#define _GNU_SOURCE     /* dladdr() */
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -34,6 +35,7 @@
 #include <unistd.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/eventfd.h>
 #include <poll.h>
 #include <pthread.h>
@@ -1368,26 +1370,84 @@ static NTSTATUS asio_callback_done(void *args)
     return STATUS_SUCCESS;
 }
 
+#define PANEL_NAME "wineasio-settings"
+
+static BOOL is_program(const char *path)
+{
+    struct stat st;
+
+    return !stat(path, &st) && S_ISREG(st.st_mode) && !access(path, X_OK);
+}
+
+/* bin/wineasio-settings of the Wine installation this library was loaded from, whose
+ * root is above the innermost lib directory: <root>/lib/wine/x86_64-unix or, on Fedora,
+ * <root>/lib64/wine-wow64/wine/x86_64-unix. The bin directories of /usr and /usr/local
+ * do not belong to a Wine; which of them comes first is left to PATH. */
+static BOOL find_panel_of_wine(char path[PATH_MAX])
+{
+    char dir[PATH_MAX], *name;
+    Dl_info info;
+    size_t len;
+
+    if (!dladdr(find_panel_of_wine, &info) || !info.dli_fname) return FALSE;
+    if (!(name = strrchr(info.dli_fname, '/'))) return FALSE;
+    len = name - info.dli_fname;
+    if (len >= sizeof(dir)) return FALSE;
+    memcpy(dir, info.dli_fname, len);
+    dir[len] = 0;
+    /* the directory and not the file, which may itself be a link into another tree */
+    if (!realpath(dir, path)) return FALSE;
+
+    do {
+        if (!(name = strrchr(path, '/')) || name == path) return FALSE;
+        *name++ = 0;
+    } while (strcmp(name, "lib") && strcmp(name, "lib64"));
+
+    if (!strcmp(path, "/usr") || !strcmp(path, "/usr/local")) return FALSE;
+    len = strlen(path);
+    if (len + sizeof("/bin/" PANEL_NAME) > PATH_MAX) return FALSE;
+    strcpy(path + len, "/bin/" PANEL_NAME);
+    return is_program(path);
+}
+
+static BOOL find_panel_in_path(char path[PATH_MAX])
+{
+    const char *dir = getenv("PATH"), *end;
+
+    for (; dir; dir = *end ? end + 1 : NULL) {
+        end = strchrnul(dir, ':');
+        /* an empty entry is the current directory */
+        if (snprintf(path, PATH_MAX, "%.*s%s" PANEL_NAME, (int)(end - dir), dir,
+                     end == dir ? "" : "/") < PATH_MAX && is_program(path))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static NTSTATUS asio_control_panel(void *args)
 {
     struct asio_control_panel_params *params = args;
+    char path[PATH_MAX];
+    char *argv[] = { (char *)PANEL_NAME, NULL };
     pid_t pid;
-    
+
+    /* All of the search is done before the fork: the host has other threads, so the
+     * child may only call async-signal-safe functions. */
+    if (!find_panel_of_wine(path) && !find_panel_in_path(path)
+        && !is_program(strcpy(path, "/usr/bin/" PANEL_NAME))
+        && !is_program(strcpy(path, "/usr/local/bin/" PANEL_NAME))) {
+        ERR("no " PANEL_NAME " next to this Wine, in PATH, /usr/bin or /usr/local/bin\n");
+        params->result = ASE_NotPresent;
+        return STATUS_SUCCESS;
+    }
+
     pid = fork();
     if (pid == 0) {
-        /* Child process */
-        static char arg0[] = "wineasio-settings";
-        static char *arg_list[] = { arg0, NULL };
-        
-        /* Try to execute wineasio-settings from PATH */
-        execvp(arg0, arg_list);
-        
-        /* If that fails, try common locations */
-        execl("/usr/bin/wineasio-settings", "wineasio-settings", NULL);
-        execl("/usr/local/bin/wineasio-settings", "wineasio-settings", NULL);
-        
-        /* If all fail, exit silently */
-        _exit(1);
+        /* Ignored in the host since the first call, see below; the panel starts and
+         * waits for processes of its own. */
+        signal(SIGCHLD, SIG_DFL);
+        execv(path, argv);
+        _exit(127);
     } else if (pid < 0) {
         /* Fork failed */
         WARN("Failed to fork for control panel\n");

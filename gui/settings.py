@@ -24,15 +24,74 @@ import subprocess
 import sys
 import tempfile
 
+# ---------------------------------------------------------------------------------------------------------------------
+
+def getWineLoader():
+    # Opened through ASIOControlPanel(), the panel is a fork of the host process,
+    # whose executable is the wine or wine-preloader of the Wine installation that
+    # runs the host. Its wine next to it has to import the settings; the regedit
+    # in PATH may belong to another Wine installation than the host's prefix.
+    try:
+        exe = os.readlink("/proc/%d/exe" % os.getppid())
+    except OSError:
+        exe = ""
+
+    unix_dir = os.path.dirname(exe)
+    loader = os.path.join(unix_dir, "wine")
+
+    if unix_dir.endswith("-unix") and os.access(loader, os.X_OK):
+        return loader
+
+    # Started by hand from a Wine installation that contains the panel: that Wine.
+    # /usr and /usr/local belong to no Wine in particular, there PATH decides.
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+    loader = os.path.join(root, "bin", "wine")
+
+    if root not in ("/usr", "/usr/local") and os.access(loader, os.X_OK):
+        return loader
+
+    return None
+
+# Now and not when saving: the host may be closed while the panel is open.
+WINE_LOADER = getWineLoader()
+
+# ---------------------------------------------------------------------------------------------------------------------
+
+def showStartError(message: str):
+    # A host has no terminal to read stderr from, and without PyQt there is no
+    # window of our own: use a dialog program of the desktop, if there is one.
+    print("wineasio-settings: " + message, file=sys.stderr)
+
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return
+
+    title = "WineASIO Settings"
+    for command in (["kdialog", "--title", title, "--error", message],
+                    ["zenity", "--error", "--no-markup", "--title", title, "--text", message],
+                    ["xmessage", "-center", "-title", title, message],
+                    ["notify-send", title, message]):
+        try:
+            if subprocess.call(command, stderr=subprocess.DEVNULL) in (0, 1):
+                return
+        except OSError:
+            pass
+
 try:
     from PyQt6.QtCore import pyqtSlot, QDir
     from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox
     QDialogButtonBox.RestoreDefaults = QDialogButtonBox.StandardButton.RestoreDefaults
     useQt6 = True
-except ImportError:
-    from PyQt5.QtCore import pyqtSlot, QDir
-    from PyQt5.QtWidgets import QApplication, QDialog, QDialogButtonBox
-    useQt6 = False
+except ImportError as qt6Error:
+    try:
+        from PyQt5.QtCore import pyqtSlot, QDir
+        from PyQt5.QtWidgets import QApplication, QDialog, QDialogButtonBox
+        useQt6 = False
+    except ImportError as qt5Error:
+        showStartError("The settings panel needs PyQt6 or PyQt5 for Python 3 (%s).\n\n"
+                       "Debian, Ubuntu, Fedora: python3-pyqt6 (Ubuntu 22.04: python3-pyqt5)\n"
+                       "Arch Linux: python-pyqt6\n\n%s\n%s"
+                       % (sys.executable, qt6Error, qt5Error))
+        sys.exit(1)
 
 # ---------------------------------------------------------------------------------------------------------------------
 
@@ -103,24 +162,6 @@ def getEnvOverrides():
             overrides.append("%s=%s" % (name, value))
 
     return overrides
-
-def getWineLoader():
-    # Opened through ASIOControlPanel(), the panel is a fork of the host process,
-    # whose executable is the wine or wine-preloader of the Wine installation that
-    # runs the host. Its wine next to it has to import the settings; the regedit
-    # in PATH may belong to another Wine installation than the host's prefix.
-    try:
-        exe = os.readlink("/proc/%d/exe" % os.getppid())
-    except OSError:
-        return None
-
-    unix_dir = os.path.dirname(exe)
-    loader = os.path.join(unix_dir, "wine")
-
-    if unix_dir.endswith("-unix") and os.access(loader, os.X_OK):
-        return loader
-
-    return None
 
 def smartHex(value: str, length: int):
   hexStr = hex(value).replace("0x","")
@@ -216,8 +257,7 @@ class WineASIOSettingsDialog(QDialog, Ui_WineASIOSettings):
         REGFILE += '"Output buffering"=dword:0000000%i\n' % self.cb_jack_output_buffering.currentIndex()
         REGFILE += '"Preferred buffersize"=dword:0000%s\n' % smartHex(int(self.cb_jack_buffer_size.currentText()), 4)
 
-        loader  = getWineLoader()
-        command = [loader, "regedit"] if loader else ["regedit"]
+        command = [WINE_LOADER, "regedit"] if WINE_LOADER else ["regedit"]
 
         fd, regfile = tempfile.mkstemp(prefix="wineasio-settings-", suffix=".reg")
         with os.fdopen(fd, "w") as fh:

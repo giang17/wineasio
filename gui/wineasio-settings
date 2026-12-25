@@ -6,5 +6,12 @@ else
   PYTHON=python
 fi
 
+# The program is in share/wineasio next to the bin directory of this file, symbolic
+# links resolved. The prefix the installation writes here is for a copy of this file
+# that is somewhere else.
 PREFIX="X-PREFIX-X"
-exec ${PYTHON} ${PREFIX}/share/wineasio/settings.py "$@"
+SELF=$(readlink -f "$0")
+OWN=$(dirname "$(dirname "$SELF")")
+[ -f "$OWN/share/wineasio/settings.py" ] && PREFIX=$OWN
+
+exec "$PYTHON" "$PREFIX/share/wineasio/settings.py" "$@"

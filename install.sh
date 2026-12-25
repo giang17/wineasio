@@ -208,6 +208,11 @@ copy_driver() {
     done
 }
 
+check_pyqt() {
+    python3 -c 'import PyQt6.QtWidgets' 2>/dev/null || python3 -c 'import PyQt5.QtWidgets' 2>/dev/null \
+        || say "Note: the settings panel needs PyQt6 or PyQt5 for python3, which is not installed"
+}
+
 copy_panel() {
     local f tmp
     say "Copying the settings panel"
@@ -218,14 +223,14 @@ copy_panel() {
     sed "s?X-PREFIX-X?$panel_dir?" "$here/bin/wineasio-settings" > "$tmp"
     put 755 "$tmp" "$panel_dir/bin/wineasio-settings"
     rm -f "$tmp"
-    python3 -c 'import PyQt6.QtWidgets' 2>/dev/null || python3 -c 'import PyQt5.QtWidgets' 2>/dev/null \
-        || say "Note: the settings panel needs PyQt6 or PyQt5 for python3, which is not installed"
+    check_pyqt
 }
 
 do_install() {
     local rc=0 from=$here/lib/wine
     if [ -n "$copy" ]; then copy_driver; else from=$libwine; fi
-    [ -z "$panel" ] || copy_panel
+    if [ -n "$panel" ]; then copy_panel
+    elif [ -z "$copy" ] && [ -x "$root/bin/wineasio-settings" ]; then check_pyqt; fi    # a Wine that brings the panel
     [ -n "$register" ] || return 0
     if ! prefix_usable; then return 2; fi
     say "Registering in $prefix"
